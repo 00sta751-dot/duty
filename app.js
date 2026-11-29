@@ -2,7 +2,7 @@
 const CFG = window.DUTY_CONFIG || {};
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
-let S = null, me = "", ym = "", view = null, filter = "all", busy = false, skew = 0, idToken = "";
+let S = null, me = "", ym = "", view = null, filter = "all", busy = false, skew = 0;
 const $ = id => document.getElementById(id);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; if (t === "button") e.type = "button"; return e };
 const key = (d, s) => ym + "-" + String(d).padStart(2, "0") + "|" + s;
@@ -30,21 +30,31 @@ const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便",
 let toastT = 0;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600) }
 function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent = title; $("gp").textContent = text || ""; const g = $("gl"); g.replaceChildren(); g.hidden = !list; if (list) list.forEach(x => g.append(x)) }
-async function token() {
-  if (DEV) return "dev:" + (new URLSearchParams(location.search).get("u") || "U1");
-  if (!idToken) idToken = liff.getIDToken();
-  return idToken;
+/* 登入：第一次用 LINE 的憑證換一張 30 天的通行證存在這支裝置，之後不用每小時重登 */
+let liffReady = null;
+const sess = { get: () => { try { return localStorage.getItem("dutySession") || "" } catch (e) { return "" } }, set: v => { try { v ? localStorage.setItem("dutySession", v) : localStorage.removeItem("dutySession") } catch (e) { } } };
+async function creds() {
+  if (DEV) return { idToken: "dev:" + (new URLSearchParams(location.search).get("u") || "U1") };
+  const s = sess.get(); if (s) return { session: s };
+  await liffReady;
+  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href.split("#")[0] }); return new Promise(() => { }) }
+  return { idToken: liff.getIDToken() };
 }
-function relogin() { idToken = ""; try { liff.logout() } catch (e) { } liff.login({ redirectUri: location.href.split("#")[0] }) }
+function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUri: location.href.split("#")[0] }) }
 async function api(action, extra) {
   while (busy) await new Promise(r => setTimeout(r, 150));   // 背景更新中就排隊等，不把使用者的點擊丟掉
   busy = true; document.body.classList.add("busy");
   try {
-    const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, idToken: await token() }, extra || {})) });
+    const c = await creds();
+    const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action }, c, extra || {})) });
     const j = await res.json();
+    if (j.session) sess.set(j.session);
     if (j.error === "LOGIN") {
+      if (c.session) { sess.set(""); busy = false; return await api(action, extra) }          // 通行證過期：改用 LINE 憑證再試一次
       const tried = sessionStorage.getItem("dutyRelogin");
-      if (DEV || tried || liff.isInClient()) { sessionStorage.removeItem("dutyRelogin"); gate("登入驗證沒過", "請截圖這個畫面給澤君。原因：" + (j.detail || "不明")); return false }
+      if (DEV) { gate("登入失敗", "測試身分無效"); return false }
+      await liffReady;
+      if (tried || liff.isInClient()) { sessionStorage.removeItem("dutyRelogin"); gate("需要重新登入", "請把這個畫面關掉，再點一次連結就可以了。" + (j.detail ? "（" + j.detail + "）" : "")); return false }
       sessionStorage.setItem("dutyRelogin", "1"); relogin(); return false }
     sessionStorage.removeItem("dutyRelogin");
     if (j.error) { if (!S && action === "state") { gate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false } toast(j.error); busy = false; if (action !== "state") await api("state"); return false }
@@ -103,6 +113,9 @@ function render() {
   $("evSec").hidden = !evs.length && !S.admin;
   evs.forEach(e => eb.append(eventRow(e)));
   if (S.admin) eb.append(adminRow("＋ 新增活動", { t: "addEvent" }));
+
+  const lg = $("adminLog"); lg.replaceChildren(); $("logSec").hidden = !S.admin;
+  if (S.admin) lg.append(adminRow("查看操作紀錄", { t: "log" }));
 
   const inbox = $("inbox"); inbox.replaceChildren();
   const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
@@ -164,6 +177,11 @@ function drawSheet() {
   } else if (v.t === "post") { $("st").textContent = "找人代班"; $("ss").textContent = "有人接手後班表會自動更新，3 天沒人接自動取消";
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
     const b = el("button", "btn", "送出徵求"); b.onclick = () => send("post", { k: v.k }, "已送出徵求"); sb.append(b);
+  } else if (v.t === "log") { $("st").textContent = "操作紀錄"; $("ss").textContent = "最新的在最上面，只有你看得到";
+    const g = el("div", "group"); sb.append(g);
+    if (!v.rows) { g.append(el("div", "empty", "讀取中…")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
+    else if (!v.rows.length) g.append(el("div", "empty", "還沒有紀錄。"));
+    else v.rows.forEach(r => { const row = el("div", "row"), m = el("div", "main"); m.append(el("b", null, r[1] + "　" + r[3]), el("span", null, r[0])); row.append(m); g.append(row) });
   } else if (v.t === "addNote") { $("st").textContent = "新增公告"; $("ss").textContent = "所有同事打開值班表都會看到";
     const ti = input("text", "標題", 40), bo = input("area", "內容（可不填）", 600), pin = input("checkbox"), pl = el("label", "check"); bo.rows = 5; pl.append(pin, el("span", null, "置頂"));
     const b = el("button", "btn", "發布公告"); b.onclick = () => { if (!ti.value.trim()) { $("ss").textContent = "請填標題"; return } send("addNote", { title: ti.value, body: bo.value, pin: pin.checked }, "公告已發布") };
@@ -172,7 +190,8 @@ function drawSheet() {
     const g = el("div", "group"), line = (lab, val) => { const r = el("div", "row"), m = el("div", "main"); m.append(el("span", null, lab), el("b", null, val || "未填")); r.append(m); g.append(r) };
     line("時間", e.time); line("地點", e.place); sb.append(g);
     const mapUrl = /^https:\/\//.test(e.map || "") ? e.map : (e.place ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.place.replace(/[（(]/g, " ").replace(/[）)]/g, " ")) : "");
-    if (mapUrl) { const mb = el("button", "btn", "開啟 Google 地圖"); mb.onclick = () => { try { if (!DEV && liff.isInClient()) { liff.openWindow({ url: mapUrl, external: true }); return } } catch (x) { } window.open(mapUrl, "_blank", "noopener") }; sb.append(mb) }
+    if (mapUrl) { const mb = el("a", "btn", "開啟 Google 地圖"); mb.href = mapUrl; mb.target = "_blank"; mb.rel = "noopener"; mb.style.textAlign = "center"; mb.style.textDecoration = "none"; mb.style.display = "block";
+      mb.onclick = ev => { try { if (!DEV && liff.isInClient()) { ev.preventDefault(); liff.openWindow({ url: mapUrl, external: true }) } } catch (x) { } }; sb.append(mb) }
     if (e.desc) { const d = el("div", "group note"); d.append(el("small", null, "活動內容"), el("p", null, e.desc)); sb.append(d) }
     if (S.admin) { const b = el("button", "btn red", "刪除這個活動"); b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); sb.append(b) }
   } else if (v.t === "addEvent") { $("st").textContent = "新增活動"; $("ss").textContent = "會出現在近期活動和月曆上";
@@ -209,8 +228,9 @@ scrim.onclick = close; $("sx").onclick = close;
   try {
     let cached = null; try { cached = JSON.parse(localStorage.getItem("dutyState") || "null") } catch (e) { }
     if (cached && cached.me && cached.roster) { apply(cached); document.body.classList.add("stale") }
-    if (!DEV) { $("gp").textContent = "正在連接 LINE…"; await liff.init({ liffId: CFG.liffId }); if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href.split("#")[0] }); return } }
-    $("gp").textContent = "正在讀取班表…";
+    liffReady = DEV ? Promise.resolve() : liff.init({ liffId: CFG.liffId });
+    liffReady.catch(e => { if (!S) gate("打不開", "請關掉重新點一次連結。（" + (e && e.message || e) + "）") });
+    $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
     await api("state"); document.body.classList.remove("stale");
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) api("state") });
     setInterval(() => { if (!document.hidden && !view && S) api("state") }, 60000);
