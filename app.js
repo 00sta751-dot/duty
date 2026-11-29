@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 26;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 27;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -310,14 +310,14 @@ function drawSheet() {
     sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
   } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
     const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰（回覆一樣收得到）"));
-    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } const tk = newWishToken(); if (an.checked && !tk) { toast("這支手機現在存不了資料，不具名的話之後會看不到回覆。請取消不具名，或換個瀏覽器再試"); return } send("addWish", { text: tx.value, anon: an.checked, token: tk }, "收到你的願望了") };
+    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } const tk = v.tk = v.tk || newWishToken(); if (an.checked && !tk) { toast("這支手機現在存不了資料，不具名的話之後會看不到回覆。請取消不具名，或換個瀏覽器再試"); return } send("addWish", { text: tx.value, anon: an.checked, token: tk }, "收到你的願望了") };
     sb.append(field("我的願望", tx), al, b);
   } else if (v.t === "reply") { head("回覆願望", "只有許願的那個人看得到你的回覆" + (v.w.by === "不具名" ? "。他不具名，你還是不會知道是誰" : "（" + v.w.by + "）"));
     const q = el("div", "group"), n = el("div", "note"); n.append(el("small", null, v.w.by + "・" + v.w.at), el("p", null, v.w.text)); q.append(n);
     const tx = input("area", "例：這個可以，下個月開始；或：預算不夠，先記下來", 500); tx.rows = 4; tx.value = v.w.reply || "";
     const b = el("button", "btn", "送出回覆"); b.onclick = () => { if (!tx.value.trim() && !v.w.reply) { $("ss").textContent = "請先寫回覆"; return } send("replyWish", { id: v.w.id, reply: tx.value }, tx.value.trim() ? "已回覆" : "已收回回覆") };
     sb.append(q, field("你的回覆", tx), b);
-  } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
+  } else if (v.t === "members") { const ms = S.members || [], names = Array.from(new Set((S.names || []).concat(ms.filter(m => m.status !== "已退回").map(m => m.name)))); head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
     const g = el("div", "group");
     const staff = S.staff || [], ROLE = { "全權限": "全權限", "排班": "可排班", "一般": "只能看" };
     names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), st = staff.find(x => x.name === n), boss = m && m.status === "管理員";
@@ -328,7 +328,7 @@ function drawSheet() {
     const ni = input("text", "名字，例如店長、秘書的名字", 20), ab = el("button", "btn gray", "新增這個人"); ab.onclick = () => { const nm = ni.value.trim(); if (!nm) { $("ss").textContent = "請先填名字"; return } open({ t: "role", name: nm, cur: "", fresh: true }) };
     sb.append(field("加入不在班表上的人（店長、秘書、美編、助理）", ni), ab);
   } else if (v.t === "fixname") { head("他其實是哪一位？", "LINE 暱稱：" + (v.p.nick || "沒有") + "。他選的是「" + v.p.name + "」，點正確的名字就會改好並核准");
-    const taken = (S.members || []).filter(x => x.sub !== v.p.sub).map(x => x.name), g = el("div", "group");
+    const taken = (S.members || []).filter(x => x.sub !== v.p.sub && x.status !== "已退回").map(x => x.name), g = el("div", "group");
     (S.names || []).filter(n => taken.indexOf(n) < 0).forEach(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); if (n === v.p.name) m.append(el("small", null, "他自己選的")); r.append(m, chev()); r.onclick = () => send("approve", { sub: v.p.sub, name: n }, "已改成 " + n + " 並核准"); g.append(r) });
     sb.append(g);
   } else if (v.t === "role") { head(v.name + " 的權限", v.fresh ? "選一種，他之後點連結就選得到自己的名字" : "點一種就直接改好");
@@ -349,7 +349,9 @@ function drawSheet() {
   sb.scrollTop = 0;
 }
 const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
-async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (view === v0 && (okk || !(v0 && FORM[v0.t]))) close(); if (okk) toast(done) }   // 表單送失敗：留著讓他重試，字不會不見
+const ADD = { addNote: 1, addEvent: 1, addWish: 1 };   // 新增類：同一張表單不管按幾次都帶同一個編號，後端只會新增一筆
+function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
+async function send(action, extra, done) { const v0 = view; if (v0 && ADD[action]) { v0.op = v0.op || opId(); extra = Object.assign({}, extra, { op: v0.op }) } const okk = await api(action, extra); if (view === v0 && (okk || !(v0 && FORM[v0.t]))) close(); if (okk) toast(done) }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
 function close() { view = null; sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render() }
