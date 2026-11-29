@@ -303,6 +303,14 @@ body.editing .dc:active{background:var(--fill2)}
 .gate .btns{width:100%;max-width:380px;margin-top:12px}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);transform:translate(-50%,16px);background:rgba(40,40,42,.94);color:#fff;padding:12px 20px;border-radius:22px;font-size:15px;font-weight:500;opacity:0;pointer-events:none;transition:opacity .25s ease,transform .35s var(--ease);z-index:60;max-width:86vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+.share-action{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;min-height:44px;max-width:100%;min-width:0;padding:4px;color:color-mix(in srgb,var(--accent) 78%,var(--label));font-size:15px;font-weight:600}
+.share-action span{min-width:0;overflow-wrap:anywhere}
+.share-action:active,.notice-open:active{opacity:.65}
+.toast.on.actionable{display:flex;align-items:center;justify-content:space-between;gap:14px;width:max-content;max-width:calc(100% - 32px);padding:4px 14px 4px 18px;text-align:left;pointer-events:auto;background:var(--raised);color:var(--label);border:1px solid var(--sep);box-shadow:var(--shadow)}
+.toast .share-action{flex-shrink:1}
+.notice-open{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0;min-height:44px;text-align:left}
+.notice-open .chev{color:var(--label2)}
+.notice-body p{margin:0}
 body.busy .btn,body.busy .act{opacity:.5;pointer-events:none}
 body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{pointer-events:none}
 /* 電腦版：不是把手機畫面放大，而是另一套排法。左邊固定側欄導覽，班表用大月曆直接看到全店誰值班，右邊是下一班與當天明細 */
@@ -619,6 +627,6 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=31"></script>
-<script src="app.js?v=31"></script>
+<script src="config.js?v=32"></script>
+<script src="app.js?v=32"></script>
 </body></html>
