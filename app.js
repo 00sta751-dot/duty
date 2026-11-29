@@ -76,9 +76,9 @@ function shiftRow(k, right, onTap) {
   m.append(el("b", null, who + (who === me ? "（我）" : "")), el("span", null, hours(k)));
   r.append(dateBox(k), el("span", "pill " + p.s, sName(p.s)), m); if (right) r.append(right); if (onTap) r.onclick = onTap; return r
 }
-function eventRow(e) { const k = e.date + "|am", p = parts(k), r = el("div", "row"), m = el("div", "main"), x = el("div", "date");
-  x.append(el("b", null, p.m + "/" + p.d), el("small", null, wk(k))); m.append(el("b", null, e.name), el("span", null, [e.time, e.desc].filter(Boolean).join("・")));
-  r.append(x, m); if (S.admin) { const b = el("button", "act", "刪除"); b.style.color = "var(--red)"; b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); r.append(b) } return r }
+function eventRow(e) { const k = e.date + "|am", p = parts(k), r = el("button", "row"), m = el("div", "main"), x = el("div", "date");
+  x.append(el("b", null, p.m + "/" + p.d), el("small", null, wk(k))); m.append(el("b", null, e.name), el("span", null, [e.time, e.place].filter(Boolean).join("・") || "點進去看內容"));
+  r.append(x, m, el("span", "chev", "›")); r.onclick = () => open({ t: "event", e }); return r }
 function field(label, node) { const f = el("label", "field"); f.append(el("span", null, label), node); return f }
 function input(type, ph, max) { const i = el(type === "area" ? "textarea" : "input"); if (type !== "area") i.type = type; if (ph) i.placeholder = ph; if (max) i.maxLength = max; return i }
 function pair(r) { const g = el("div", "pair"), side = (n, k) => { const x = el("div"); x.append(el("b", null, n), el("span", null, full(k))); return x }; g.append(side(r.from, r.a), el("i", null, "⇄"), side(r.to, r.b)); return g }
@@ -168,10 +168,15 @@ function drawSheet() {
     const ti = input("text", "標題", 40), bo = input("area", "內容（可不填）", 600), pin = input("checkbox"), pl = el("label", "check"); bo.rows = 5; pl.append(pin, el("span", null, "置頂"));
     const b = el("button", "btn", "發布公告"); b.onclick = () => { if (!ti.value.trim()) { $("ss").textContent = "請填標題"; return } send("addNote", { title: ti.value, body: bo.value, pin: pin.checked }, "公告已發布") };
     sb.append(field("標題", ti), field("內容", bo), pl, b);
+  } else if (v.t === "event") { const e = v.e, k = e.date + "|am", p = parts(k); $("st").textContent = e.name; $("ss").textContent = p.y + " 年 " + p.m + " 月 " + p.d + " 日 " + wk(k);
+    const g = el("div", "group"), line = (lab, val) => { const r = el("div", "row"), m = el("div", "main"); m.append(el("span", null, lab), el("b", null, val || "未填")); r.append(m); g.append(r) };
+    line("時間", e.time); line("地點", e.place); sb.append(g);
+    if (e.desc) { const d = el("div", "group note"); d.append(el("small", null, "活動內容"), el("p", null, e.desc)); sb.append(d) }
+    if (S.admin) { const b = el("button", "btn red", "刪除這個活動"); b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); sb.append(b) }
   } else if (v.t === "addEvent") { $("st").textContent = "新增活動"; $("ss").textContent = "會出現在近期活動和月曆上";
-    const da = input("date"), tm = input("text", "例：18:30 或 整天", 20), na = input("text", "活動名稱", 40), de = input("area", "地點或說明（可不填）", 300); de.rows = 3;
-    const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, desc: de.value }, "活動已新增") };
-    sb.append(field("日期", da), field("時間", tm), field("名稱", na), field("說明", de), b);
+    const da = input("date"), tm = input("text", "例：18:30–21:00 或 整天", 20), na = input("text", "活動名稱", 40), pl = input("text", "例：漢來海港 巨蛋店", 80), de = input("area", "活動內容、要帶什麼、注意事項（可不填）", 600); de.rows = 4;
+    const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, desc: de.value }, "活動已新增") };
+    sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("活動內容", de), b);
   } else if (v.t === "del") { $("st").textContent = "確定刪除？"; $("ss").textContent = "「" + v.name + "」刪掉後同事就看不到了";
     const b = el("button", "btn red", "刪除"); b.onclick = () => send(v.kind, { id: v.id }, "已刪除"); sb.append(b);
   } else if (v.t === "take") { $("st").textContent = "接下這一班"; $("ss").textContent = "確定後 " + v.c.from + " 的這班就改成你值";
