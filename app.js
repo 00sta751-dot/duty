@@ -191,7 +191,10 @@ function drawSheet() {
     line("時間", e.time); line("地點", e.place); sb.append(g);
     const mapUrl = /^https:\/\//.test(e.map || "") ? e.map : (e.place ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.place.replace(/[（(]/g, " ").replace(/[）)]/g, " ")) : "");
     if (mapUrl) { const mb = el("a", "btn", "開啟 Google 地圖"); mb.href = mapUrl; mb.target = "_blank"; mb.rel = "noopener"; mb.style.textAlign = "center"; mb.style.textDecoration = "none"; mb.style.display = "block";
-      mb.onclick = ev => { try { if (!DEV && liff.isInClient()) { ev.preventDefault(); liff.openWindow({ url: mapUrl, external: true }) } } catch (x) { } }; sb.append(mb) }
+      // 電腦：開新分頁。LINE 裡：LINE 的「用外部瀏覽器開」在不同版本行為不一，改成直接在這個畫面開地圖，按左上角返回就回值班表
+      let inLine = false; try { inLine = !DEV && liff.isInClient() } catch (x) { }
+      if (inLine) { mb.removeAttribute("target"); mb.onclick = () => { mb.textContent = "正在開啟地圖…" } }
+      sb.append(mb) }
     if (e.desc) { const d = el("div", "group note"); d.append(el("small", null, "活動內容"), el("p", null, e.desc)); sb.append(d) }
     if (S.admin) { const b = el("button", "btn red", "刪除這個活動"); b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); sb.append(b) }
   } else if (v.t === "addEvent") { $("st").textContent = "新增活動"; $("ss").textContent = "會出現在近期活動和月曆上";
