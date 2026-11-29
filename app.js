@@ -75,6 +75,11 @@ function shiftRow(k, right, onTap) {
   m.append(el("b", null, who + (who === me ? "（我）" : "")), el("span", null, hours(k)));
   r.append(dateBox(k), el("span", "pill " + p.s, sName(p.s)), m); if (right) r.append(right); if (onTap) r.onclick = onTap; return r
 }
+function eventRow(e) { const k = e.date + "|am", p = parts(k), r = el("div", "row"), m = el("div", "main"), x = el("div", "date");
+  x.append(el("b", null, p.m + "/" + p.d), el("small", null, wk(k))); m.append(el("b", null, e.name), el("span", null, [e.time, e.desc].filter(Boolean).join("・")));
+  r.append(x, m); if (S.admin) { const b = el("button", "act", "刪除"); b.style.color = "var(--red)"; b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); r.append(b) } return r }
+function field(label, node) { const f = el("label", "field"); f.append(el("span", null, label), node); return f }
+function input(type, ph, max) { const i = el(type === "area" ? "textarea" : "input"); if (type !== "area") i.type = type; if (ph) i.placeholder = ph; if (max) i.maxLength = max; return i }
 function pair(r) { const g = el("div", "pair"), side = (n, k) => { const x = el("div"); x.append(el("b", null, n), el("span", null, full(k))); return x }; g.append(side(r.from, r.a), el("i", null, "⇄"), side(r.to, r.b)); return g }
 
 function render() {
@@ -83,6 +88,20 @@ function render() {
   const pend = $("pend"); pend.replaceChildren(); const pl = S.pending || []; $("pendSec").hidden = !pl.length;
   pl.forEach(p => { const c = el("div", "row"), m = el("div", "main"), y = el("button", "act", "核准"), n = el("button", "act", "退回"); n.style.color = "var(--red)";
     m.append(el("b", null, p.name), el("span", null, "LINE 暱稱：" + (p.nick || "（沒有）"))); y.onclick = () => api("approve", { sub: p.sub }); n.onclick = () => api("reject", { sub: p.sub }); c.append(m, n, y); pend.append(c) });
+
+  // 公告與活動
+  const adminRow = (txt, v) => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, txt)); m.firstChild.style.color = "var(--blue)"; r.append(m); r.onclick = () => open(v); return r };
+  const nb = $("notes"); nb.replaceChildren(); const notes = (S.notes || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || (+b.id) - (+a.id));
+  $("noteSec").hidden = !notes.length && !S.admin;
+  notes.forEach(n => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, n.title)); if (n.pin) h.append(el("span", "pill am", "置頂"));
+    if (S.admin) { const x = el("button", "act", "刪除"); x.style.color = "var(--red)"; x.onclick = () => open({ t: "del", kind: "delNote", id: n.id, name: n.title }); h.append(x) }
+    d.append(h, el("small", null, n.date + "・" + n.by)); if (n.body) d.append(el("p", null, n.body)); nb.append(d) });
+  if (S.admin) nb.append(adminRow("＋ 新增公告", { t: "addNote" }));
+  const eb = $("events"); eb.replaceChildren(); const t0 = new Date(now()), today = t0.getFullYear() + "-" + String(t0.getMonth() + 1).padStart(2, "0") + "-" + String(t0.getDate()).padStart(2, "0");
+  const evs = (S.events || []).filter(e => e.date >= today).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).slice(0, 12);
+  $("evSec").hidden = !evs.length && !S.admin;
+  evs.forEach(e => eb.append(eventRow(e)));
+  if (S.admin) eb.append(adminRow("＋ 新增活動", { t: "addEvent" }));
 
   const inbox = $("inbox"); inbox.replaceChildren();
   const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
@@ -101,6 +120,7 @@ function render() {
   const days = $("days"); days.replaceChildren(); const y = +ym.slice(0, 4), mo = +ym.slice(5), n = new Date(y, mo, 0).getDate();
   const lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7; for (let i = 0; i < lead; i++) days.append(el("div"));
   for (let d = 1; d <= n; d++) { const ka = key(d, "am"), c = el("button", "dc" + (isSun(ka) ? " sun" : "")); c.append(el("span", "n", String(d)));
+    if ((S.events || []).some(e => e.date === ka.slice(0, 10))) c.classList.add("has");
     ["am", "pm"].forEach(s => { const k = key(d, s), who = roster()[k] || ""; c.append(el("span", "nm " + (who === me ? "me" : s) + (waiting(k) ? " wait" : ""), who ? who.slice(-2) : "—")) });
     c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (roster()[ka] || "無") + "，晚班 " + (roster()[key(d, "pm")] || "無")); c.onclick = () => open({ t: "day", d }); days.append(c) }
 
@@ -124,7 +144,9 @@ function drawSheet() {
     ["am", "pm"].forEach(s => { const k = key(v.d, s); if (!R[k]) return;
       if (R[k] === me) g.append(shiftRow(k, el("span", waiting(k) ? "status wait" : "act", waiting(k) ? "申請中" : "換班"), waiting(k) ? null : () => open({ t: "pick", k })));
       else { const can = myKeys().some(m => ok(m, k)); g.append(shiftRow(k, el("span", can ? "act" : "status", can ? "跟他換" : waiting(k) ? "申請中" : ""), can ? () => open({ t: "offer", k }) : null)) } });
-    if (!g.children.length) g.append(el("div", "empty", "這天沒有排班。")); sb.append(g);
+    if (!g.children.length) g.append(el("div", "empty", "這天沒有排班。"));
+    const de = (S.events || []).filter(e => e.date === ka.slice(0, 10)); if (de.length) { const eg = el("div", "group"); de.forEach(e => eg.append(eventRow(e))); sb.append(eg) }
+    sb.append(g);
   } else if (v.t === "pick") { $("st").textContent = "想換到哪一班"; $("ss").textContent = "換掉 " + full(v.k);
     const seg = el("div", "seg"); [["all", "全部"], ["am", "早班"], ["pm", "晚班"]].forEach(([f, n]) => { const b = el("button", filter === f ? "on" : "", n); b.onclick = () => { filter = f; drawSheet() }; seg.append(b) }); sb.append(seg);
     const cg = el("div", "group"), cr = el("button", "row"), cm = el("div", "main"); cm.append(el("b", null, "找人代班"), el("span", null, "不指定對象，把這班丟出來，誰有空誰接"));
@@ -141,6 +163,16 @@ function drawSheet() {
   } else if (v.t === "post") { $("st").textContent = "找人代班"; $("ss").textContent = "有人接手後班表會自動更新，3 天沒人接自動取消";
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
     const b = el("button", "btn", "送出徵求"); b.onclick = () => send("post", { k: v.k }, "已送出徵求"); sb.append(b);
+  } else if (v.t === "addNote") { $("st").textContent = "新增公告"; $("ss").textContent = "所有同事打開值班表都會看到";
+    const ti = input("text", "標題", 40), bo = input("area", "內容（可不填）", 600), pin = input("checkbox"), pl = el("label", "check"); bo.rows = 5; pl.append(pin, el("span", null, "置頂"));
+    const b = el("button", "btn", "發布公告"); b.onclick = () => { if (!ti.value.trim()) { $("ss").textContent = "請填標題"; return } send("addNote", { title: ti.value, body: bo.value, pin: pin.checked }, "公告已發布") };
+    sb.append(field("標題", ti), field("內容", bo), pl, b);
+  } else if (v.t === "addEvent") { $("st").textContent = "新增活動"; $("ss").textContent = "會出現在近期活動和月曆上";
+    const da = input("date"), tm = input("text", "例：18:30 或 整天", 20), na = input("text", "活動名稱", 40), de = input("area", "地點或說明（可不填）", 300); de.rows = 3;
+    const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, desc: de.value }, "活動已新增") };
+    sb.append(field("日期", da), field("時間", tm), field("名稱", na), field("說明", de), b);
+  } else if (v.t === "del") { $("st").textContent = "確定刪除？"; $("ss").textContent = "「" + v.name + "」刪掉後同事就看不到了";
+    const b = el("button", "btn red", "刪除"); b.onclick = () => send(v.kind, { id: v.id }, "已刪除"); sb.append(b);
   } else if (v.t === "take") { $("st").textContent = "接下這一班"; $("ss").textContent = "確定後 " + v.c.from + " 的這班就改成你值";
     const g = el("div", "group"); g.append(shiftRow(v.c.k)); sb.append(g);
     const b = el("button", "btn", "確定接班"); b.onclick = () => send("take", { id: v.c.id }, "已接班"); sb.append(b);

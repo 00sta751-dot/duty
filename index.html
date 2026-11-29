@@ -110,6 +110,18 @@ button.row:active{background:var(--fill)}
 @media (prefers-reduced-motion:reduce){ .sheet,.scrim,.btn{transition:opacity .2s ease} .sheet{transform:none;opacity:0;pointer-events:none} .sheet.on{opacity:1;pointer-events:auto} }
 @media (prefers-reduced-transparency:reduce){ .nav{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none} }
 [hidden]{display:none!important}
+.note{padding:12px 16px;border-bottom:.5px solid var(--sep)}
+.note:last-child{border-bottom:0}
+.note .nh{display:flex;align-items:center;gap:8px}
+.note .nh b{font-size:16px;font-weight:600;flex:1;min-width:0}
+.note small{display:block;margin-top:2px;font-size:12px;color:var(--label2)}
+.note p{margin:6px 0 0;font-size:15px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--label2)}
+.field input,.field textarea{font:inherit;font-size:16px;color:var(--label);background:var(--card);border:.5px solid var(--sep);border-radius:10px;padding:12px;width:100%;resize:vertical}
+.check{display:flex;align-items:center;gap:8px;font-size:16px}
+.check input{width:20px;height:20px}
+.dc{position:relative}
+.dc.has::after{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--red)}
 .gate{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;overflow-y:auto}
 .gate[hidden]{display:none}
 .gate h2{margin:0;font-size:22px;font-weight:700}
@@ -135,6 +147,16 @@ body.busy .btn,body.busy .act{opacity:.5}
     <p class="foot">核准前請確認 LINE 暱稱真的是本人。</p>
   </section>
 
+
+  <section class="sec" id="noteSec" hidden>
+    <h2>公告</h2>
+    <div id="notes" class="group"></div>
+  </section>
+
+  <section class="sec" id="evSec" hidden>
+    <h2>近期活動</h2>
+    <div id="events" class="group"></div>
+  </section>
 
   <section class="sec" id="inboxSec">
     <h2>等你回覆</h2>
@@ -176,6 +198,6 @@ body.busy .btn,body.busy .act{opacity:.5}
 <div class="gate" id="gate"><h2 id="gt">載入中…</h2><p id="gp"></p><div class="group" id="gl" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="config.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body></html>
