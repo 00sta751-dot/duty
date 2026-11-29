@@ -1,9 +1,9 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 15;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 16;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
-    if (j.v > APP_VER && !view && sessionStorage.getItem("dutyVerTried") !== String(j.v)) { sessionStorage.setItem("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } } catch (e) { }
+    if (j.v > APP_VER && !view && !busy && sessionStorage.getItem("dutyVerTried") !== String(j.v)) { sessionStorage.setItem("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } } catch (e) { }
 }
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
@@ -61,6 +61,7 @@ async function api(action, extra) {
       if (tried || liff.isInClient()) { sessionStorage.removeItem("dutyRelogin"); gate("需要重新登入", "請把這個畫面關掉，再點一次連結就可以了。" + (j.detail ? "（" + j.detail + "）" : "")); return false }
       sessionStorage.setItem("dutyRelogin", "1"); relogin(); return false }
     sessionStorage.removeItem("dutyRelogin");
+    if (j.need && action !== "state" && action !== "claim") { apply(j); return false }          // 身分被解除或還沒核准：這次動作沒有成功，不能當成功
     if (j.error) { if (!S && action === "state") { gate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false } toast(j.error); busy = false; if (action !== "state") await api("state"); return false }
     apply(j); return true;
   } catch (e) { if (S) toast("連線失敗，請再試一次"); else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）"); return false }
@@ -227,7 +228,7 @@ function render() {
   const lg = $("adminLog"); lg.replaceChildren();
   if (S.admin) { const bound = (S.members || []).filter(m => m.status === "已核准" || m.status === "管理員").length;
     lg.append(row("", [icon("admin"), main("成員名單", "已綁定 " + bound + "／" + (S.names || []).length + " 人"), chev()], () => open({ t: "members" })), row("", [icon("board"), main("操作紀錄", "誰在什麼時候做了什麼"), chev()], () => open({ t: "log" }))) }
-  if (view) drawSheet();
+  if (view && !FORM[view.t]) drawSheet();                                          // 正在填的表單不重畫，免得背景更新把打到一半的字清掉
 }
 
 function drawSheet() {
@@ -244,7 +245,7 @@ function drawSheet() {
     list.forEach(m => g.append(shiftRow(m, chev(), () => open({ t: "confirm", a: m, b: v.k })))); sb.append(g);
   } else if (v.t === "confirm") { head("送出換班申請", R[v.b] + " 同意後，班表會自動更新");
     const g = el("div", "card"); g.append(pair({ from: me, a: v.a, to: R[v.b], b: v.b })); sb.append(g);
-    const b = el("button", "btn", "送出申請"); b.onclick = () => send("request", { a: v.a, b: v.b }, "已送出，等 " + R[v.b] + " 回覆"); sb.append(b);
+    const b = el("button", "btn", "送出申請"); const toWho = R[v.b]; b.onclick = () => send("request", { a: v.a, b: v.b, to: toWho }, "已送出，等 " + toWho + " 回覆"); sb.append(b);
   } else if (v.t === "post") { head("找人代班", "有人接手後班表會自動更新，3 天沒人接自動取消");
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
     const b = el("button", "btn", "送出"); b.onclick = () => send("post", { k: v.k }, "已送出"); sb.append(b);
@@ -285,7 +286,8 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
-async function send(action, extra, done) { const okk = await api(action, extra); close(); if (okk) toast(done) }
+const FORM = { addNote: 1, addEvent: 1, addWish: 1 };
+async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (okk) { close(); toast(done) } else if (!(v0 && FORM[v0.t])) close() }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
 function close() { view = null; sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render() }
@@ -312,7 +314,7 @@ try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
     liffReady = DEV ? Promise.resolve() : liff.init({ liffId: CFG.liffId });
     liffReady.catch(e => { if (!S) gate("打不開", "請關掉重新點一次連結。（" + (e && e.message || e) + "）") });
     $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
-    await api("state"); document.body.classList.remove("stale");
+    if (await api("state")) document.body.classList.remove("stale");                // 更新失敗就維持唯讀，不讓人拿舊班表操作
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) { checkVersion(); api("state") } });
     setInterval(() => { if (!document.hidden && !view && S) { checkVersion(); api("state") } }, 60000);
   } catch (e) { gate("打不開", "請關掉重新點一次連結。" + (e && e.message ? "（" + e.message + "）" : "")) }
