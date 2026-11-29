@@ -251,6 +251,10 @@ body.editing .dc:active{background:var(--fill2)}
 .note .nh b{flex:1;min-width:0;font-size:17px;font-weight:600}
 .note small{display:block;margin-top:3px;font-size:13px;color:var(--label2)}
 .note p{margin:8px 0 0;font-size:16px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.reply{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--accent-soft)}
+.reply small{margin:0;color:var(--accent);font-weight:600}
+.reply p{margin:4px 0 0}
+.note small.pending{margin-top:8px;color:var(--label3)}
 .pin{flex:none;font-size:12px;font-weight:600;color:var(--orange);background:rgba(255,149,0,.14);height:22px;line-height:22px;padding:0 8px;border-radius:11px}
 .lead{margin:0;padding:0 4px;font-size:17px;line-height:1.45;color:var(--label2)}
 
@@ -385,8 +389,9 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
   <!-- 許願池 -->
   <div class="page" id="p-wish" hidden>
     <div class="head"><div><h1>許願池</h1></div></div>
-    <p class="lead">想要什麼福利、活動、設備，都可以寫下來。只有澤君看得到，也可以不具名。</p>
+    <p class="lead">想要什麼福利、活動、設備，都可以寫下來。只有澤君看得到，也可以不具名。澤君回覆後，你會在這一頁看到。</p>
     <button class="btn" id="wishBtn" type="button">我要許願</button>
+    <section class="sec" id="myWishSec" hidden><h2>我許的願</h2><div id="myWish" class="group"></div><p class="foot">不具名的願望，回覆只會出現在你許願的這支手機上。</p></section>
     <section class="sec" id="wishSec" hidden><h2 id="wishH">大家的願望</h2><div id="wishList" class="group"></div></section>
   </div>
   <!-- 管理 -->
@@ -405,6 +410,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=23"></script>
-<script src="app.js?v=23"></script>
+<script src="config.js?v=24"></script>
+<script src="app.js?v=24"></script>
 </body></html>

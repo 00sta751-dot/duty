@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 23;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 24;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
@@ -37,6 +37,9 @@ const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便",
 /* ---------- 連線 ---------- */
 let toastT = 0;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600) }
+/* 許願憑證：這支手機許過的願各有一串亂碼，存在手機裡。帶著它才看得到回覆，不具名的也收得到，而且沒人知道是誰 */
+function wishTokens() { try { return JSON.parse(localStorage.getItem("dutyWishTokens") || "[]").slice(-60) } catch (e) { return [] } }
+function newWishToken() { const t = Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 28); try { localStorage.setItem("dutyWishTokens", JSON.stringify(wishTokens().concat(t))) } catch (e) { } return t }
 /* 登入：第一次用 LINE 的憑證換一張 30 天的通行證存在這支裝置，之後不用每小時重登 */
 let liffReady = null;
 const sess = { get: () => { try { return localStorage.getItem("dutySession") || "" } catch (e) { return "" } }, set: v => { try { v ? localStorage.setItem("dutySession", v) : localStorage.removeItem("dutySession") } catch (e) { } } };
@@ -53,7 +56,7 @@ async function api(action, extra) {
   busy = true; document.body.classList.add("busy");
   try {
     const c = await creds();
-    const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action }, c, extra || {})) });
+    const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, tokens: wishTokens() }, c, extra || {})) });
     const j = await res.json();
     if (j.session) sess.set(j.session);
     if (j.error === "LOGIN") {
@@ -221,7 +224,7 @@ function render() {
   const chist = S.covers.filter(c => inM(c.k) && c.state !== "cancel" && (c.from === me || c.by === me || c.state === "taken")).slice().reverse();
   $("logSecMine").hidden = !hist.length && !chist.length;
   chist.forEach(c => log.append(row("", [main(c.from + " 找代班", full(c.k) + (c.by ? "，" + c.by + " 接手" : "")), c.state === "open" && c.from === me ? act("撤回", () => api("unpost", { id: c.id }), true) : el("span", "status " + (c.state === "taken" ? "ok" : c.state === "open" ? "wait" : "expired"), LABEL[c.state] || c.state)])));
-  hist.forEach(r => { const m = el("div", "main"); m.append(pair(r)); log.append(row("", [m, r.state === "wait" && r.from === me ? act("撤回", () => api("withdraw", { id: r.id }), true) : el("span", "status " + r.state, LABEL[r.state] || r.state)])) });
+  hist.forEach(r => { const m = el("div", "main"); m.append(pair(r)); log.append(row("", [m, r.state === "wait" && r.from === me ? act("撤回", () => api("withdraw", { id: r.id }), true) : el("span", "status " + r.state, r.state === "wait" && r.to === me ? "等你回覆" : LABEL[r.state] || r.state)])) });
 
   // 公告
   const nb = $("notes"); nb.replaceChildren(); const notes = (S.notes || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || (+b.id) - (+a.id));
@@ -233,9 +236,14 @@ function render() {
   $("addNoteBtn").hidden = $("addEventBtn").hidden = !S.admin; $("addNoteBtn").onclick = () => open({ t: "addNote" }); $("addEventBtn").onclick = () => open({ t: "addEvent" });
 
   // 許願池
-  $("wishBtn").onclick = () => open({ t: "addWish" }); $("wishSec").hidden = !S.wishes;
-  if (S.wishes) { const ws = (S.wishes || []).slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
-    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true)); d.append(h, el("small", null, w.at), el("p", null, w.text)); wl.append(d) });
+  $("wishBtn").onclick = () => open({ t: "addWish" });
+  const mine0 = (S.myWishes || []).slice().reverse(), mw = $("myWish"); mw.replaceChildren(); $("myWishSec").hidden = !mine0.length;
+  mine0.forEach(w => { const d = el("div", "note"); d.append(el("small", null, w.at + (w.anon ? "・不具名" : "")), el("p", null, w.text));
+    if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "澤君回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } else d.append(el("small", "pending", "還沒回覆")); mw.append(d) });
+  $("wishSec").hidden = !S.wishes;
+  if (S.wishes) { const ws = S.wishes.slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
+    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by), act(w.reply ? "改回覆" : "回覆", () => open({ t: "reply", w })), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true));
+      d.append(h, el("small", null, w.at), el("p", null, w.text)); if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "你的回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } wl.append(d) });
     if (!ws.length) wl.append(el("div", "empty", "還沒有人許願")) }
 
   // 管理
@@ -292,9 +300,14 @@ function drawSheet() {
     const b = el("button", "btn", "新增"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, map: mp.value.trim(), desc: de.value }, "活動已新增") };
     sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
   } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
-    const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰"));
-    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } send("addWish", { text: tx.value, anon: an.checked }, "收到你的願望了") };
+    const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰（回覆一樣收得到）"));
+    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } send("addWish", { text: tx.value, anon: an.checked, token: newWishToken() }, "收到你的願望了") };
     sb.append(field("我的願望", tx), al, b);
+  } else if (v.t === "reply") { head("回覆願望", "只有許願的那個人看得到你的回覆" + (v.w.by === "不具名" ? "。他不具名，你還是不會知道是誰" : "（" + v.w.by + "）"));
+    const q = el("div", "group"), n = el("div", "note"); n.append(el("small", null, v.w.by + "・" + v.w.at), el("p", null, v.w.text)); q.append(n);
+    const tx = input("area", "例：這個可以，下個月開始；或：預算不夠，先記下來", 500); tx.rows = 4; tx.value = v.w.reply || "";
+    const b = el("button", "btn", "送出回覆"); b.onclick = () => { if (!tx.value.trim() && !v.w.reply) { $("ss").textContent = "請先寫回覆"; return } send("replyWish", { id: v.w.id, reply: tx.value }, tx.value.trim() ? "已回覆" : "已收回回覆") };
+    sb.append(q, field("你的回覆", tx), b);
   } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
     const g = el("div", "group");
     const staff = S.staff || [], ROLE = { "全權限": "全權限", "排班": "可排班", "一般": "只能看" };
@@ -322,7 +335,7 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
-const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
 async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (okk) { close(); toast(done) } else if (!(v0 && FORM[v0.t])) close() }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
