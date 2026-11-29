@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 18;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 19;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
@@ -147,7 +147,7 @@ function render() {
 
   // 等你核准
   const pend = $("pend"); pend.replaceChildren(); const pl = S.pending || []; $("pendSec").hidden = !pl.length;
-  pl.forEach(p => pend.append(row("", [main(p.name, "LINE 暱稱：" + (p.nick || "沒有")), act("退回", () => api("reject", { sub: p.sub }), true), act("核准", () => api("approve", { sub: p.sub }))])));
+  pl.forEach(p => pend.append(row("", [main(p.name, "LINE 暱稱：" + (p.nick || "沒有")), act("退回", () => api("reject", { sub: p.sub }), true), act("改", () => open({ t: "fixname", p })), act("核准", () => api("approve", { sub: p.sub }))])));
 
   // 有人想跟你換班
   const inbox = $("inbox"); inbox.replaceChildren(); const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
@@ -244,6 +244,10 @@ function drawSheet() {
   } else if (v.t === "editok") { head("確定修改？", mdw(v.ds) + " " + sName(v.s));
     const c = el("div", "card"), p = el("div", "pair"), a = el("div"), b2 = el("div"); a.append(el("b", null, v.cur || "沒排人"), el("span", null, "原本")); b2.append(el("b", null, v.name), el("span", null, "改成")); p.append(a, el("i", null, "→"), b2); c.append(p); sb.append(c);
     const b = el("button", "btn", "確定修改"); b.onclick = () => send("setShift", { k: dkey(v.ds, v.s), name: v.name }, "已改成 " + v.name); sb.append(b);
+  } else if (v.t === "fixname") { head("他其實是誰？", "LINE 暱稱「" + (v.p.nick || "沒有") + "」選了 " + v.p.name + "。點對的名字，會直接改好並核准");
+    const taken = (S.members || []).filter(m => m.sub !== v.p.sub && m.status !== "已退回").map(m => m.name), g = el("div", "group");
+    (S.names || []).filter(n => taken.indexOf(n) < 0).forEach(n => g.append(row("", [main(n, n === v.p.name ? "他自己選的" : ""), chev()], () => send("approve", { sub: v.p.sub, name: n }, "已核准為 " + n))));
+    sb.append(g);
   } else if (v.t === "pick") { head("想換到哪一班", "要換掉的是 " + full(v.k));
     const seg = el("div", "seg"); [["all", "全部"], ["am", "早班"], ["pm", "晚班"]].forEach(([f, n]) => { const b = el("button", filter === f ? "on" : "", n); b.onclick = () => { filter = f; drawSheet() }; seg.append(b) }); sb.append(seg);
     const cg = el("div", "group"); cg.append(row("link", [main("找人代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k }))); sb.append(cg);
