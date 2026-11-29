@@ -1,12 +1,14 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 25;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 26;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
+const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
+const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
-    if (!(j.v > APP_VER) || sessionStorage.getItem("dutyVerTried") === String(j.v)) return;
+    if (!(j.v > APP_VER) || ss.get("dutyVerTried") === String(j.v)) return;
     for (let i = 0; i < 100 && busy; i++) await new Promise(r => setTimeout(r, 150));   // 有請求在跑就等它結束再換版（不能直接跳過：背景讀取幾乎每次都同時在跑，跳過就等於永遠不更新）
     if (busy || view) return;                                                          // 面板開著（可能正在打字）就先不換，下一輪再試
-    sessionStorage.setItem("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } catch (e) { }
+    ss.set("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } catch (e) { }
 }
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
@@ -38,8 +40,8 @@ const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便",
 let toastT = 0;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600) }
 /* 許願憑證：這支手機許過的願各有一串亂碼，存在手機裡。帶著它才看得到回覆，不具名的也收得到，而且沒人知道是誰 */
-function wishTokens() { try { return JSON.parse(localStorage.getItem("dutyWishTokens") || "[]").slice(-60) } catch (e) { return [] } }
-function newWishToken() { const t = Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 28); try { localStorage.setItem("dutyWishTokens", JSON.stringify(wishTokens().concat(t))) } catch (e) { } return t }
+function wishTokens() { try { const a = JSON.parse(localStorage.getItem("dutyWishTokens") || "[]"); return Array.isArray(a) ? a.filter(t => typeof t === "string" && /^[a-z0-9]{20,40}$/.test(t)).slice(-60) : [] } catch (e) { return [] } }
+function newWishToken() { const t = Array.from(crypto.getRandomValues(new Uint8Array(15)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 28); try { const v = JSON.stringify(wishTokens().concat(t).slice(-60)); localStorage.setItem("dutyWishTokens", v); if (localStorage.getItem("dutyWishTokens") !== v) return "" } catch (e) { return "" } return t }   // 存不進這支手機就回空字串
 /* 登入：第一次用 LINE 的憑證換一張 30 天的通行證存在這支裝置，之後不用每小時重登 */
 let liffReady = null;
 const sess = { get: () => { try { return localStorage.getItem("dutySession") || "" } catch (e) { return "" } }, set: v => { try { v ? localStorage.setItem("dutySession", v) : localStorage.removeItem("dutySession") } catch (e) { } } };
@@ -56,21 +58,22 @@ async function api(action, extra) {
   busy = true; document.body.classList.add("busy");
   try {
     const c = await creds();
-    const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, tokens: wishTokens() }, c, extra || {})) });
-    const j = await res.json();
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null, tmo = ctl ? setTimeout(() => ctl.abort(), 45000) : 0;   // 45 秒沒回應就放棄，不然整頁會一直卡住
+    const res = await fetch(CFG.api, { signal: ctl ? ctl.signal : undefined, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, tokens: wishTokens() }, c, extra || {})) });
+    const j = await res.json(); clearTimeout(tmo);
     if (j.session) sess.set(j.session);
     if (j.error === "LOGIN") {
       if (c.session) { sess.set(""); busy = false; return await api(action, extra) }          // 通行證過期：改用 LINE 憑證再試一次
-      const tried = sessionStorage.getItem("dutyRelogin");
+      const tried = ss.get("dutyRelogin");
       if (DEV) { gate("登入失敗", "測試身分無效"); return false }
       await liffReady;
-      if (tried || liff.isInClient()) { sessionStorage.removeItem("dutyRelogin"); gate("需要重新登入", "請把這個畫面關掉，再點一次連結就可以了。" + (j.detail ? "（" + j.detail + "）" : "")); return false }
-      sessionStorage.setItem("dutyRelogin", "1"); relogin(); return false }
-    sessionStorage.removeItem("dutyRelogin");
+      if (tried || liff.isInClient()) { ss.remove("dutyRelogin"); gate("需要重新登入", "請把這個畫面關掉，再點一次連結就可以了。" + (j.detail ? "（" + j.detail + "）" : "")); return false }
+      ss.set("dutyRelogin", "1"); relogin(); return false }
+    ss.remove("dutyRelogin");
     if (j.need && action !== "state" && action !== "claim") { apply(j); return false }          // 身分被解除或還沒核准：這次動作沒有成功，不能當成功
     if (j.error) { if (!S && action === "state") { gate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false } toast(j.error); busy = false; if (action !== "state") await api("state"); return false }
-    apply(j); return true;
-  } catch (e) { if (S) toast("連線失敗，請再試一次"); else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）"); return false }
+    apply(j); if (action === "state") document.body.classList.remove("stale"); return true;
+  } catch (e) { if (S) toast(e && e.name === "AbortError" ? "等太久沒有回應。請先重新整理，確認剛剛那一步有沒有成功" : "連線失敗，請再試一次"); else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）"); return false }
   finally { busy = false; document.body.classList.remove("busy") }
 }
 /* ---------- 小工具 ---------- */
@@ -95,8 +98,11 @@ let tab = "roster", mode = "cal", selDay = "", nextOpen = false, histOpen = fals
 function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent = title; $("gp").textContent = text || ""; const g = $("gl"), b = $("gb"); g.replaceChildren(); b.replaceChildren(); g.hidden = b.hidden = true;
   (list || []).forEach(x => { if (x.classList.contains("btns")) { b.hidden = false; [...x.children].forEach(c => b.append(c)) } else { g.hidden = false; g.append(x) } }) }
 
+/* 存在手機裡的那一份只留班表、公告、活動、換班狀態：願望、成員名單、紀錄、通行證一律不存，換人用同一支手機也看不到上一位的 */
+function publicCache(j) { return { me: j.me, roster: j.roster, reqs: j.reqs || [], covers: j.covers || [], notes: j.notes || [], events: j.events || [], now: j.now, admin: false, editor: false, myWishes: [] } }
+function wipePrivate() { ["wishList", "myWish", "pend", "adminLog", "sb"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function apply(j) {
-  if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } S = null }
+  if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } S = null; view = null; wipePrivate() }
   if (j.need === "claim") {
     const rows = j.names.map(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); r.append(m, chev()); r.onclick = () => { const y = el("button", "btn", "對，我是" + n), x = el("button", "btn gray", "重選"); y.onclick = () => api("claim", { name: n }); x.onclick = () => apply(j);
         const w = el("div", "btns"); w.append(x, y); gate("你是「" + n + "」？", "選了之後要改，得找澤君處理。", [w]) }; return r });
@@ -104,7 +110,7 @@ function apply(j) {
   }
   if (j.need === "wait") { gate("等待核准", "你選的是「" + j.name + "」。澤君核准後，重新打開這個連結就能使用。"); return }
   S = j; me = j.me; skew = j.now - Date.now(); $("gate").hidden = true;
-  try { localStorage.setItem("dutyState", JSON.stringify(j)) } catch (e) { }
+  try { localStorage.setItem("dutyState", JSON.stringify(publicCache(j))) } catch (e) { }
   const months = Array.from(new Set(Object.keys(S.roster).map(k => k.slice(0, 7)))).sort();
   if (!months.includes(ym)) { const cur = todayStr().slice(0, 7); ym = months.includes(cur) ? cur : (months.find(m => m > cur) || months[months.length - 1] || cur); selDay = "" }
   const mon = $("mon"); mon.replaceChildren(); mon.hidden = months.length < 2;
@@ -243,7 +249,7 @@ function render() {
   const mine0 = (S.myWishes || []).slice().reverse(), mw = $("myWish"); mw.replaceChildren(); $("myWishSec").hidden = !mine0.length;
   mine0.forEach(w => { const d = el("div", "note"); d.append(el("small", null, w.at + (w.anon ? "・不具名" : "")), el("p", null, w.text));
     if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "澤君回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } else d.append(el("small", "pending", "還沒回覆")); mw.append(d) });
-  $("wishSec").hidden = !S.wishes;
+  $("wishSec").hidden = !S.wishes; $("wishList").replaceChildren();
   if (S.wishes) { const ws = S.wishes.slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
     ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by), act(w.reply ? "改回覆" : "回覆", () => open({ t: "reply", w })), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true));
       d.append(h, el("small", null, w.at), el("p", null, w.text)); if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "你的回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } wl.append(d) });
@@ -304,7 +310,7 @@ function drawSheet() {
     sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
   } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
     const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰（回覆一樣收得到）"));
-    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } send("addWish", { text: tx.value, anon: an.checked, token: newWishToken() }, "收到你的願望了") };
+    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } const tk = newWishToken(); if (an.checked && !tk) { toast("這支手機現在存不了資料，不具名的話之後會看不到回覆。請取消不具名，或換個瀏覽器再試"); return } send("addWish", { text: tx.value, anon: an.checked, token: tk }, "收到你的願望了") };
     sb.append(field("我的願望", tx), al, b);
   } else if (v.t === "reply") { head("回覆願望", "只有許願的那個人看得到你的回覆" + (v.w.by === "不具名" ? "。他不具名，你還是不會知道是誰" : "（" + v.w.by + "）"));
     const q = el("div", "group"), n = el("div", "note"); n.append(el("small", null, v.w.by + "・" + v.w.at), el("p", null, v.w.text)); q.append(n);
@@ -321,6 +327,10 @@ function drawSheet() {
     sb.append(g);
     const ni = input("text", "名字，例如店長、秘書的名字", 20), ab = el("button", "btn gray", "新增這個人"); ab.onclick = () => { const nm = ni.value.trim(); if (!nm) { $("ss").textContent = "請先填名字"; return } open({ t: "role", name: nm, cur: "", fresh: true }) };
     sb.append(field("加入不在班表上的人（店長、秘書、美編、助理）", ni), ab);
+  } else if (v.t === "fixname") { head("他其實是哪一位？", "LINE 暱稱：" + (v.p.nick || "沒有") + "。他選的是「" + v.p.name + "」，點正確的名字就會改好並核准");
+    const taken = (S.members || []).filter(x => x.sub !== v.p.sub).map(x => x.name), g = el("div", "group");
+    (S.names || []).filter(n => taken.indexOf(n) < 0).forEach(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); if (n === v.p.name) m.append(el("small", null, "他自己選的")); r.append(m, chev()); r.onclick = () => send("approve", { sub: v.p.sub, name: n }, "已改成 " + n + " 並核准"); g.append(r) });
+    sb.append(g);
   } else if (v.t === "role") { head(v.name + " 的權限", v.fresh ? "選一種，他之後點連結就選得到自己的名字" : "點一種就直接改好");
     const g = el("div", "group"), opt = (role, title, sub) => g.append(row(v.cur === role ? "cur" : "", [main(title, sub), v.cur === role ? el("span", "status ok", "✓") : chev()], v.cur === role ? null : () => send("addStaff", { name: v.name, role }, v.name + "：" + title)));
     opt("全權限", "全權限", "核准同事、發公告活動、直接改班、管人員。許願池還是只有你看得到");
@@ -338,8 +348,8 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
-const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
-async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (okk) { close(); toast(done) } else if (!(v0 && FORM[v0.t])) close() }   // 表單送失敗：留著讓他重試，字不會不見
+const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (view === v0 && (okk || !(v0 && FORM[v0.t]))) close(); if (okk) toast(done) }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
 function close() { view = null; sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render() }
@@ -361,12 +371,12 @@ try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
 (async () => {
   try {
     let cached = null; try { cached = JSON.parse(localStorage.getItem("dutyState") || "null") } catch (e) { }
-    if (cached && cached.me && cached.roster) { apply(cached); document.body.classList.add("stale") }
+    if (cached && cached.me && cached.roster) { apply(publicCache(cached)); document.body.classList.add("stale") }
     checkVersion();
     liffReady = DEV ? Promise.resolve() : liff.init({ liffId: CFG.liffId });
     liffReady.catch(e => { if (!S) gate("打不開", "請關掉重新點一次連結。（" + (e && e.message || e) + "）") });
     $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
-    if (await api("state")) document.body.classList.remove("stale");                // 更新失敗就維持唯讀，不讓人拿舊班表操作
+    await api("state");                // 更新失敗就維持唯讀，不讓人拿舊班表操作
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) { checkVersion(); api("state") } });
     setInterval(() => { if (!document.hidden && !view && S) { checkVersion(); api("state") } }, 60000);
   } catch (e) { gate("打不開", "請關掉重新點一次連結。" + (e && e.message ? "（" + e.message + "）" : "")) }
