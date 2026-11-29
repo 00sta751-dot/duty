@@ -230,6 +230,11 @@ body.editing .dc:active{background:var(--fill2)}
 @media (min-width:960px){ #p-roster #editBar{grid-column:2;border-radius:14px} .nm.ed{padding:1px 6px;border-radius:6px;margin-left:-6px} }
 .key{display:none;margin:-2px 4px 0;font-size:13px;color:var(--label2)}
 @media (min-width:960px){ .nm .sn{display:none} .nm.wait{color:var(--orange)!important} }
+.fold{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 4px;text-align:left}
+.fold span{font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.012em;color:var(--label)}
+.fold small{flex:1;font-size:13px;color:var(--label2)}
+.fold .chev{color:var(--label3);transition:transform .25s var(--ease);transform:rotate(90deg)}
+.fold.on .chev{transform:rotate(-90deg)}
 .more{display:flex;align-items:center;justify-content:space-between;width:100%;height:40px;margin:2px 0 -6px;padding:0;border-top:.5px solid var(--sep);font-size:15px;color:var(--accent);font-weight:500}
 .more .chev{color:var(--accent);transition:transform .25s var(--ease);transform:rotate(90deg)}
 .more.on .chev{transform:rotate(-90deg)}
@@ -313,6 +318,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
   .head{padding:28px 0 4px}
   .head h1{font-size:32px}
   .sec>h2{font-size:17px;padding:0}
+  .fold{padding:0}.fold span{font-size:17px}
   .foot,.lead{padding:0}
   .group,.card{border-radius:14px}
   .row{min-height:48px}
@@ -378,7 +384,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
       </div>
       <div id="listView" class="group" hidden></div>
     </section>
-    <section class="sec" id="logSecMine"><h2>換班紀錄</h2><div id="log" class="group"></div></section>
+    <section class="sec" id="logSecMine"><button id="logToggle" class="fold" type="button"></button><div id="log" class="group" hidden></div></section>
   </div>
   <!-- 公告 -->
   <div class="page" id="p-board" hidden>
@@ -410,6 +416,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=24"></script>
-<script src="app.js?v=24"></script>
+<script src="config.js?v=25"></script>
+<script src="app.js?v=25"></script>
 </body></html>
