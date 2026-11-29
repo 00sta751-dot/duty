@@ -52,6 +52,7 @@ async function api(action, extra) {
   finally { busy = false; document.body.classList.remove("busy") }
 }
 function apply(j) {
+  if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } S = null }
   if (j.need === "claim") {
     const rows = j.names.map(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); r.append(m, el("span", "chev", "›")); r.onclick = () => { const y = el("button", "btn", "對，我是" + n), x = el("button", "btn red", "選錯了，重選"); y.onclick = () => api("claim", { name: n }); x.onclick = () => apply(j);
         const w = el("div", "btns"); w.append(x, y); gate("確定你是「" + n + "」？", "選了之後要改，得找澤君處理。", [w]) }; return r });
@@ -59,6 +60,7 @@ function apply(j) {
   }
   if (j.need === "wait") { gate("等待核准", "你選的是「" + j.name + "」。澤君核准後，重新打開這個連結就能使用。"); return }
   S = j; me = j.me; skew = j.now - Date.now(); $("gate").hidden = true;
+  try { localStorage.setItem("dutyState", JSON.stringify(j)) } catch (e) { }
   const months = Array.from(new Set(Object.keys(S.roster).map(k => k.slice(0, 7)))).sort();
   if (!months.includes(ym)) { const t = new Date(now()), cur = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0"); ym = months.includes(cur) ? cur : (months.find(m => m > cur) || months[months.length - 1] || cur) }
   const mon = $("mon"); mon.replaceChildren(); mon.hidden = months.length < 2;
@@ -95,12 +97,6 @@ function render() {
   const mine = $("mine"); mine.replaceChildren(); const mk = myKeys();
   if (!mk.length) mine.append(el("div", "empty", "這個月沒有排到值班。"));
   mk.forEach(k => { const w = waiting(k), oc = S.covers.some(c => c.state === "open" && c.k === k); mine.append(shiftRow(k, el("span", w ? "status wait" : "act", oc ? "徵代班中" : w ? "申請中" : "換班"), w ? null : () => open({ t: "pick", k }))) });
-
-  const st = $("stats"); st.replaceChildren(); const all = ALL(), people = Array.from(new Set(all.map(k => roster()[k])));
-  people.map(p => { const ks = all.filter(k => roster()[k] === p); return { p, am: ks.filter(k => parts(k).s === "am").length, pm: ks.filter(k => parts(k).s === "pm").length, sun: ks.filter(isSun).length, n: ks.length, h: ks.reduce((a, k) => a + dayHours(k), 0) } })
-    .sort((a, b) => b.h - a.h).forEach(t => { const r = el("div", "row" + (t.p === me ? " me" : "")), m = el("div", "main"), x = el("div", "num");
-      m.append(el("b", null, t.p + (t.p === me ? "（我）" : "")), el("span", null, "早 " + t.am + "・晚 " + t.pm + "・週日 " + t.sun));
-      x.append(el("b", null, t.n + " 班"), el("small", null, t.h + " 小時")); r.append(m, x); st.append(r) });
 
   const days = $("days"); days.replaceChildren(); const y = +ym.slice(0, 4), mo = +ym.slice(5), n = new Date(y, mo, 0).getDate();
   const lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7; for (let i = 0; i < lead; i++) days.append(el("div"));
@@ -171,9 +167,11 @@ scrim.onclick = close; $("sx").onclick = close;
 /* ---------- 啟動 ---------- */
 (async () => {
   try {
+    let cached = null; try { cached = JSON.parse(localStorage.getItem("dutyState") || "null") } catch (e) { }
+    if (cached && cached.me && cached.roster) { apply(cached); document.body.classList.add("stale") }
     if (!DEV) { $("gp").textContent = "正在連接 LINE…"; await liff.init({ liffId: CFG.liffId }); if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href.split("#")[0] }); return } }
     $("gp").textContent = "正在讀取班表…";
-    await api("state");
+    await api("state"); document.body.classList.remove("stale");
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) api("state") });
     setInterval(() => { if (!document.hidden && !view && S) api("state") }, 60000);
   } catch (e) { gate("打不開", "請關掉重新點一次連結。" + (e && e.message ? "（" + e.message + "）" : "")) }

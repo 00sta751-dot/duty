@@ -120,7 +120,8 @@ button.row:active{background:var(--fill)}
 .mon{display:flex;gap:8px;padding:0 16px 6px;overflow-x:auto}
 .mon button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--fill);white-space:nowrap}
 .mon button.on{background:var(--blue);color:var(--on-blue);font-weight:600}
-body.busy .btn,body.busy .act{opacity:.5;pointer-events:none}
+body.busy .btn,body.busy .act,body.stale .btn,body.stale .act,body.stale .row,body.stale .dc{pointer-events:none}
+body.busy .btn,body.busy .act{opacity:.5}
 </style></head><body>
 
 <div class="wrap">
@@ -161,12 +162,6 @@ body.busy .btn,body.busy .act{opacity:.5;pointer-events:none}
   </section>
 
   <section class="sec">
-    <h2>本月班次統計</h2>
-    <div id="stats" class="group"></div>
-    <p class="foot">時數：週一到週六每班 6 小時，週日每班 5 小時。</p>
-  </section>
-
-  <section class="sec">
     <h2>換班紀錄</h2>
     <div id="log" class="group"></div>
     <p class="foot">每一筆換班、代班都有紀錄。</p>
@@ -181,6 +176,6 @@ body.busy .btn,body.busy .act{opacity:.5;pointer-events:none}
 <div class="gate" id="gate"><h2 id="gt">載入中…</h2><p id="gp"></p><div class="group" id="gl" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="config.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body></html>
