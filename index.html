@@ -372,6 +372,10 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .community-entry .main{min-width:0}
 .community-entry .main b,.community-entry .main span{white-space:normal;overflow-wrap:anywhere}
 .community-item.zero{opacity:.38}
+.community-item.picked b{color:var(--accent)}
+.community-option.mine .community-vote,.community-option.mine .check span{font-weight:600}
+.community-option.mine .community-track div{background:var(--accent)}
+.community-option:not(.mine) .community-track div{background:var(--label3)}
 .community-status{flex:none;font-size:13px;color:var(--label2)}
 .community-fields{display:flex;flex-direction:column;gap:12px;min-width:0}
 .community-option-edit{display:flex;gap:8px;align-items:center}
@@ -479,6 +483,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=28"></script>
-<script src="app.js?v=28"></script>
+<script src="config.js?v=29"></script>
+<script src="app.js?v=29"></script>
 </body></html>

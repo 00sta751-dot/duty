@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 28;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 29;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -403,6 +403,39 @@ async function communitySubmit(action, extra, success, button, destination) {
   } else if (button) { button.disabled = false; button.textContent = '再試一次' }
   return result;
 }
+/* 先改畫面、背景再送：按下去馬上有反應，不用等後端。失敗就提示並把畫面換回真正的資料 */
+function quick(mutate, action, extra, done) {
+  const v = view; mutate(); if (view === v && v) drawSheet(); render(); toast(done);
+  api(action, extra).then(okk => { if (view === v && v) { if (!okk) { v.q = null; v.note = null; v.sel = null } drawSheet() } });   // 失敗時 api 已經把原因顯示出來並換回真正的資料，這裡只要重畫
+}
+function pollApply(x, choices) {
+  const old = x.voted ? (x.myChoices || []) : [];
+  old.forEach(i => { if (x.options[i]) { x.options[i].count = Math.max(0, x.options[i].count - 1); if (x.options[i].names) x.options[i].names = x.options[i].names.filter(n => n !== me) } });
+  choices.forEach(i => { x.options[i].count++; if (x.options[i].names) x.options[i].names = x.options[i].names.concat(me) });
+  if (!x.voted) x.voters++; x.voted = true; x.myChoices = choices.slice();
+  x.options.forEach(o => o.percent = x.voters ? Math.round(o.count * 100 / x.voters) : 0);
+  if (x.missing) x.missing = x.missing.filter(n => n !== me);
+}
+function orderApply(x, who, quantities, note) {
+  const old = x.lines.find(l => l.name === who), same = old && JSON.stringify(old.quantities) === JSON.stringify(quantities) && old.note === note;
+  x.lines = x.lines.filter(l => l.name !== who);
+  if (quantities.some(q => q > 0)) x.lines.push({ name: who, quantities: quantities.slice(), note, paid: same ? old.paid : false, total: x.items.reduce((n, it, i) => n + (it.price == null ? 0 : it.price * quantities[i]), 0), unpriced: x.items.some((it, i) => it.price == null && quantities[i] > 0) });
+  x.items.forEach((it, i) => it.count = x.lines.reduce((n, l) => n + (l.quantities[i] || 0), 0));
+  x.count = x.items.reduce((n, it) => n + it.count, 0); x.total = x.lines.reduce((n, l) => n + l.total, 0); x.unpriced = x.lines.some(l => l.unpriced);
+  if (who === me) x.ordered = x.lines.some(l => l.name === me);
+  x.missing = (x.missing || []).filter(n => n !== who); 
+}
+function orderSteppers(x, quantities, onChange) {
+  const group = el('div', 'group');
+  x.items.forEach((it, i) => {
+    const stepper = el('div', 'community-stepper'), value = el('output', null, String(quantities[i])), minus = el('button', '', '−'), plus = el('button', '', '+');
+    minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
+    const r = row('community-item', [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), stepper]);
+    const sync = () => { value.textContent = String(quantities[i]); minus.disabled = quantities[i] === 0; plus.disabled = quantities[i] === 9; r.classList.toggle('picked', quantities[i] > 0); onChange() };
+    minus.onclick = () => { if (quantities[i] > 0) quantities[i]--; sync() }; plus.onclick = () => { if (quantities[i] < 9) quantities[i]++; sync() }; stepper.append(minus, value, plus); group.append(r); sync();
+  });
+  return group;
+}
 function communityManagement(sb, x, poll) {
   if (!x.manage) return;
   const actions = el('div', 'community-actions'), suffix = poll ? 'Poll' : 'Order';
@@ -483,18 +516,17 @@ function drawCommunity(sb, v, head) {
   if (x.desc) sb.append(el('p', 'community-description', x.desc));
   if (poll) {
     sb.append(el('p', 'foot', (x.multi ? '複選' : '單選') + '・' + (x.publicNames ? '公開名字' : '不公開名字') + '・' + x.voters + ' 人已投'));
-    if (!x.publicNames && x.voted && !x.closed) sb.append(el('p', 'foot', '你已投過票。重新選擇並送出會取代上次的票；這裡不顯示上次選項。'));
-    const selected = new Set(x.myChoices || []), group = el('div', 'group'), controls = [];
+    const selected = x.multi ? (v.sel = v.sel || new Set(x.myChoices || [])) : new Set(x.myChoices || []), group = el('div', 'group'), controls = [];   // 複選勾到一半的內容記在面板上，背景更新重畫也不會掉
     x.options.forEach((option, i) => {
       const block = el('div', 'community-option'), top = el('div', 'community-option-top'), control = x.multi ? input('checkbox') : el('button', 'community-vote', option.label);
       control.disabled = x.closed; control.setAttribute('aria-label', option.label); control.checked = selected.has(i);
       if (x.multi) { const label = el('label', 'check'); label.append(control, el('span', null, option.label)); top.append(label); control.onchange = () => control.checked ? selected.add(i) : selected.delete(i) }
-      else { control.setAttribute('aria-pressed', String(selected.has(i))); control.onclick = async () => { if (v.sending) return; controls.forEach(n => n.disabled = true); await communitySubmit('votePoll', { id: x.id, choices: [i] }, '已投票', control, { t: 'poll', id: x.id }); if (view === v) controls.forEach(n => n.disabled = x.closed) }; top.append(control) }
+      else { control.setAttribute('aria-pressed', String(selected.has(i))); control.onclick = () => { if (selected.has(i) && x.voted) { toast('你已經選這個了'); return } quick(() => pollApply(x, [i]), 'votePoll', { id: x.id, choices: [i] }, x.voted ? '已改投「' + option.label + '」' : '已投給「' + option.label + '」') }; top.append(control) }
       controls.push(control); top.append(el('span', 'community-number', option.count + ' 票 · ' + option.percent + '%'));
       const track = el('div', 'community-track'), fill = el('div'); fill.style.width = option.percent + '%'; track.append(fill); block.append(top, track);
-      if (option.names && option.names.length) block.append(el('p', 'foot', (x.bossOnly ? '只有你看得到：' : '') + option.names.join('、'))); group.append(block);
+      if (selected.has(i)) block.classList.add('mine'); if (option.names && option.names.length) block.append(el('p', 'foot', (x.bossOnly ? '只有你看得到：' : '') + option.names.join('、'))); group.append(block);
     }); sb.append(group);
-    if (x.multi && !x.closed) { const submit = communityButton(x.voted ? '送出改票' : '送出投票', () => { if (!selected.size) { communityError('請至少選一個選項'); return } return communitySubmit('votePoll', { id: x.id, choices: Array.from(selected) }, '已投票', submit, { t: 'poll', id: x.id }) }); sb.append(submit) }
+    if (x.multi && !x.closed) { const submit = communityButton(x.voted ? '送出改票' : '送出投票', () => { if (!selected.size) { communityError('請至少選一個選項'); return } const cs = Array.from(selected).sort((a, b) => a - b); quick(() => pollApply(x, cs), 'votePoll', { id: x.id, choices: cs }, '已投票') }); sb.append(submit) }
     if (x.multi) sb.append(el('p', 'foot', '比例以已投人數計算，複選合計可超過 100%'));
     if (x.manage) sb.append(el('p', 'foot', '還沒投：' + (x.missing.join('、') || '大家都投了')));
     communityManagement(sb, x, true); return;
@@ -517,23 +549,33 @@ function drawCommunity(sb, v, head) {
         group.append(row('community-item', [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), stepper]));
       });
       const note = communityInput('text', '點餐備註', 200, old ? old.note : ''); note.placeholder = '飯少、不要辣';
-      const submit = communityButton('送出點餐', () => communitySubmit(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: target, quantities, note: note.value }, quantities.some(q => q > 0) ? '訂單已更新' : '已取消點餐', submit, { t: 'order', id: x.id }));
+      const submit = communityButton('送出點餐', () => { const qs = quantities.slice(), nt = note.value.trim(), who = target; view = { t: 'order', id: x.id }; quick(() => orderApply(x, who, qs, nt), proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: who, quantities: qs, note: nt }, qs.some(q => q > 0) ? '已幫 ' + who + ' 點好' : '已取消 ' + who + ' 的點餐') });
       body.append(group, summary, field('備註（可空）', note), el('p', 'foot', '每項最多 9 份；全部歸零再送出即可取消。改單後需重新確認收錢。'), submit); update();
     }; select.onchange = editPerson; editPerson(); sb.append(body); return;
   }
   if (x.shop) sb.append(el('p', 'foot', '店家：' + x.shop));
   const actions = el('div', 'community-actions');
-  if (!x.closed) actions.append(communityButton(x.ordered ? '修改我的點餐' : '我要點餐', () => open({ t: 'orderEdit', id: x.id })));
+  if (x.desc) sb.append(el('p', 'foot', x.desc));
+  if (!x.closed) {
+    const mineLine = x.lines.find(l => l.name === me), q = v.q = v.q || x.items.map((it, i) => mineLine ? mineLine.quantities[i] || 0 : 0);
+    if (v.note == null) v.note = mineLine ? mineLine.note : '';
+    const summary = el('p', 'community-total'), note = communityInput('text', '點餐備註', 200, v.note); note.placeholder = '飯少、不要辣'; note.oninput = () => v.note = note.value;
+    const submit = communityButton('', () => { const qs = q.slice(), nt = note.value.trim(); quick(() => orderApply(x, me, qs, nt), 'submitOrder', { id: x.id, name: me, quantities: qs, note: nt }, qs.some(n => n > 0) ? '點好了' : '已取消點餐') });
+    const update = () => { const total = x.items.reduce((n, it, i) => n + (it.price == null ? 0 : it.price * q[i]), 0), cnt = q.reduce((a, b) => a + b, 0), changed = JSON.stringify(q) !== JSON.stringify(x.items.map((it, i) => mineLine ? mineLine.quantities[i] || 0 : 0)) || note.value.trim() !== (mineLine ? mineLine.note : '');
+      summary.textContent = '我點的：' + cnt + ' 份 · ' + total + ' 元'; submit.textContent = !mineLine ? '送出點餐' : cnt ? (changed ? '送出修改' : '已點好') : '取消我的點餐'; submit.disabled = mineLine ? !changed : !cnt };
+    note.addEventListener('input', update);
+    sb.append(el('h4', 'community-heading', mineLine ? '我的點餐' : '點餐'), orderSteppers(x, q, update), summary, field('備註（可空）', note), submit); update();
+  }
   if (x.manage) actions.append(communityButton('幫別人代點／改單', () => open({ t: 'orderEdit', id: x.id, proxy: true }), 'gray'));
   if (actions.children.length) sb.append(actions);
-  sb.append(el('h4', 'community-heading', '目前統計'), el('p', 'community-total', x.count + ' 份 · ' + x.total + ' 元' + (x.unpriced ? '＋未定價品項' : '')));
+  sb.append(el('h4', 'community-heading', '大家點的'), el('p', 'community-total', x.count + ' 份 · ' + x.total + ' 元' + (x.unpriced ? '＋未定價品項' : '')));
   const totals = el('div', 'group'); x.items.forEach(it => totals.append(row('community-item' + (it.count ? '' : ' zero'), [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), el('b', 'community-number', it.count + ' 份')]))); sb.append(totals);
   const people = el('div', 'group community-people');
   x.lines.forEach(line => {
     const r = el('div', 'community-person'), details = el('div'); details.append(el('b', null, line.name), el('p', null, x.items.map((it, i) => line.quantities[i] ? it.name + ' × ' + line.quantities[i] : '').filter(Boolean).join('、')));
     if (line.note) details.append(el('p', 'community-note', '備註：' + line.note));
     const money = el('div', 'community-money'); money.append(el('b', null, orderAmount(line)));
-    if (x.manage) { const paid = communityCheck('已收錢', line.paid); paid.node.onchange = async () => { paid.node.disabled = true; const accepted = await api('payOrder', { id: x.id, name: line.name, paid: paid.node.checked }); if (accepted) toast('收錢紀錄已更新'); else { paid.node.checked = line.paid; paid.node.disabled = false } }; money.append(paid.wrap) }
+    if (x.manage) { const paid = communityCheck('已收錢', line.paid); paid.node.onchange = () => { const on = paid.node.checked; quick(() => { line.paid = on }, 'payOrder', { id: x.id, name: line.name, paid: on }, on ? line.name + ' 已收' : line.name + ' 改回未收') }; money.append(paid.wrap) }
     else money.append(el('span', 'foot', line.paid ? '已付' : '未付')); r.append(details, money); people.append(r);
   });
   if (!x.lines.length) people.append(el('div', 'empty', '還沒有人點餐')); sb.append(people, el('p', 'foot', '還沒點：' + (x.missing.join('、') || '大家都點了')));
@@ -541,7 +583,7 @@ function drawCommunity(sb, v, head) {
   communityManagement(sb, x, false);
 }
 
-const FORM = { addPoll: 1, addOrder: 1, poll: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+const FORM = { addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
 const ADD = { addPoll: 1, addOrder: 1, addNote: 1, addEvent: 1, addWish: 1 };   // 新增類：同一張表單不管按幾次都帶同一個編號，後端只會新增一筆
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) { const v0 = view; if (v0 && ADD[action]) { v0.op = v0.op || opId(); extra = Object.assign({}, extra, { op: v0.op }) } const okk = await api(action, extra); if (view === v0 && (okk || !(v0 && FORM[v0.t]))) close(); if (okk) toast(done) }   // 表單送失敗：留著讓他重試，字不會不見
