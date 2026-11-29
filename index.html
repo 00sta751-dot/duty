@@ -120,6 +120,8 @@ button.row:active{background:var(--fill)}
 .field input,.field textarea{font:inherit;font-size:16px;color:var(--label);background:var(--card);border:.5px solid var(--sep);border-radius:10px;padding:12px;width:100%;resize:vertical}
 .check{display:flex;align-items:center;gap:8px;font-size:16px}
 .check input{width:20px;height:20px}
+.sbody{flex:1 1 auto;min-height:0;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sbody>*{flex-shrink:0}
 .dc{position:relative}
 .dc.has::after{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--red)}
 .gate{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;overflow-y:auto}
@@ -198,6 +200,6 @@ body.busy .btn,body.busy .act{opacity:.5}
 <div class="gate" id="gate"><h2 id="gt">載入中…</h2><p id="gp"></p><div class="group" id="gl" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="config.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body></html>
