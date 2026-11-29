@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>店頭值班表</title>
+<style>
+/* 版面：iOS 內建 app 的樣子。大標題＋半透明置頂列；分組清單卡片；月曆；換班一律從底部面板完成，面板可往下拖關閉。 */
+:root{
+  --bg:#f2f2f7; --card:#ffffff; --label:#000000; --label2:#6c6c70; --label3:#aeaeb2; --sep:#d1d1d6; --fill:#e9e9ee;
+  --blue:#007aff; --on-blue:#ffffff; --am:#c25e00; --am-bg:#fff0d9; --pm:#4b49c8; --pm-bg:#e9e8fb;
+  --green:#248a3d; --red:#d70015; --bar:rgba(242,242,247,.72); --scrim:rgba(0,0,0,.32);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang TC","Helvetica Neue","Microsoft JhengHei",system-ui,sans-serif;
+  --ease:cubic-bezier(.32,.72,0,1);
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#000000; --card:#1c1c1e; --label:#ffffff; --label2:#98989f; --label3:#636366; --sep:#38383a; --fill:#2c2c2e;
+  --blue:#0a84ff; --on-blue:#ffffff; --am:#ffb340; --am-bg:#3a2a0c; --pm:#a5a3ff; --pm-bg:#26254d;
+  --green:#30d158; --red:#ff453a; --bar:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.55); color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#000000; --card:#1c1c1e; --label:#ffffff; --label2:#98989f; --label3:#636366; --sep:#38383a; --fill:#2c2c2e;
+  --blue:#0a84ff; --on-blue:#ffffff; --am:#ffb340; --am-bg:#3a2a0c; --pm:#a5a3ff; --pm-bg:#26254d;
+  --green:#30d158; --red:#ff453a; --bar:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.55); color-scheme:dark }
+body{background:var(--bg);color:var(--label);font-family:var(--font);font-size:17px;line-height:1.3;-webkit-font-smoothing:antialiased;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 56px}
+*,*::before,*::after{box-sizing:border-box}
+button,select{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
+button{cursor:pointer;border:0;background:none;padding:0}
+button:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px;border-radius:8px}
+.wrap{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+
+/* 置頂列 */
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;margin:0 -16px;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;
+  background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
+.nav span{font-size:13px;color:var(--label2)}
+.who{display:flex;align-items:center;gap:2px;color:var(--blue);font-size:15px}
+.who select{border:0;background:transparent;color:var(--blue);font-weight:600;padding:4px 0 4px 4px;max-width:9em}
+.title{margin:-14px 0 -8px;font-size:34px;font-weight:700;letter-spacing:-.022em;line-height:1.1}
+
+.sec{display:flex;flex-direction:column;gap:8px}
+.sec>h2{margin:0 16px;font-size:13px;font-weight:400;color:var(--label2);letter-spacing:.01em}
+.sec>.foot{margin:0 16px;font-size:13px;color:var(--label2);line-height:1.4}
+.group{background:var(--card);border-radius:14px;overflow:hidden}
+
+/* 清單列 */
+.row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 16px;min-height:52px;position:relative;transition:background .12s}
+.row+.row::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+button.row:active{background:var(--fill)}
+.date{flex:0 0 44px;text-align:center;line-height:1.05}
+.date b{display:block;font-size:22px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.date small{font-size:11px;color:var(--label2)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.main b{font-weight:600;font-size:17px}
+.main span{font-size:13px;color:var(--label2);font-variant-numeric:tabular-nums}
+.pill{font-size:12px;font-weight:600;border-radius:6px;padding:2px 7px;white-space:nowrap}
+.pill.am{background:var(--am-bg);color:var(--am)} .pill.pm{background:var(--pm-bg);color:var(--pm)}
+.act{color:var(--blue);font-size:15px;white-space:nowrap;padding:10px 0 10px 12px}
+.chev{color:var(--label3);font-size:20px;line-height:1}
+.status{font-size:13px;white-space:nowrap}
+.status.wait{color:var(--am)} .status.ok{color:var(--green)} .status.no{color:var(--red)} .status.expired{color:var(--label2);white-space:normal;text-align:right;max-width:7em}
+.num{text-align:right;font-variant-numeric:tabular-nums;line-height:1.15}
+.num b{font-size:17px;font-weight:600} .num small{display:block;font-size:12px;color:var(--label2)}
+.row.me .main b{color:var(--blue)}
+.empty{padding:16px;color:var(--label2);font-size:15px}
+
+/* 申請卡 */
+.reqcard{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.pair{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center}
+.pair div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pair b{font-weight:600} .pair span{font-size:13px;color:var(--label2);font-variant-numeric:tabular-nums}
+.pair i{font-style:normal;color:var(--label3)}
+.btns{display:flex;gap:10px}
+.btn{flex:1;border-radius:12px;padding:13px 0;font-weight:600;text-align:center;background:var(--blue);color:var(--on-blue);transition:transform .1s ease-out,opacity .1s}
+.btn.gray{background:var(--fill);color:var(--blue)}
+.btn.red{background:var(--fill);color:var(--red)}
+.btn:active{transform:scale(.97);opacity:.85}
+
+/* 月曆 */
+.cal{padding:10px 6px 8px}
+.wk,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.wk div{text-align:center;font-size:11px;color:var(--label2);padding-bottom:6px}
+.dc{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 1px 7px;border-radius:10px;min-width:0;transition:background .12s}
+.dc:active{background:var(--fill)}
+.dc .n{font-size:15px;font-variant-numeric:tabular-nums;line-height:1.2}
+.dc.sun .n{color:var(--label2)}
+.nm{width:100%;font-size:11px;line-height:1.45;text-align:center;border-radius:5px;white-space:nowrap;overflow:hidden}
+.nm.am{color:var(--am)} .nm.pm{color:var(--pm)}
+.nm.me{background:var(--blue);color:var(--on-blue);font-weight:600}
+.nm.wait{box-shadow:inset 0 0 0 1px currentColor}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin:0 16px;font-size:13px;color:var(--label2)}
+.legend b{font-weight:600}
+
+/* 底部面板 */
+.scrim{position:fixed;inset:0;background:var(--scrim);z-index:20;opacity:0;transition:opacity .3s var(--ease);pointer-events:none}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;max-width:520px;margin:0 auto;max-height:86%;display:flex;flex-direction:column;
+  background:var(--bg);border-radius:16px 16px 0 0;transform:translateY(105%);transition:transform .42s var(--ease);will-change:transform;
+  padding-bottom:env(safe-area-inset-bottom,0px)}
+.sheet.on{transform:translateY(0)}
+.sheet.drag{transition:none}
+.grab{flex:0 0 auto;padding:6px 16px 10px;touch-action:none;cursor:grab}
+.grab::before{content:"";display:block;width:36px;height:5px;border-radius:3px;background:var(--label3);margin:0 auto 10px}
+.shead{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.shead h3{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+.shead p{margin:4px 0 0;font-size:13px;color:var(--label2)}
+.sbody{overflow-y:auto;padding:6px max(16px,env(safe-area-inset-right,0px)) 20px max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:16px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);background:var(--fill);border-radius:9px;padding:2px}
+.seg button{border-radius:7px;padding:9px 0;font-size:15px;font-weight:500}
+.seg button.on{background:var(--card);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+@media (prefers-reduced-motion:reduce){ .sheet,.scrim,.btn{transition:opacity .2s ease} .sheet{transform:none;opacity:0;pointer-events:none} .sheet.on{opacity:1;pointer-events:auto} }
+@media (prefers-reduced-transparency:reduce){ .nav{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none} }
+[hidden]{display:none!important}
+.gate{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;overflow-y:auto}
+.gate[hidden]{display:none}
+.gate h2{margin:0;font-size:22px;font-weight:700}
+.gate p{margin:0;font-size:15px;color:var(--label2);max-width:320px;line-height:1.5}
+.gate .group{width:100%;max-width:360px;text-align:left}
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);background:rgba(30,30,32,.92);color:#fff;padding:11px 18px;border-radius:14px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s ease,transform .35s var(--ease);z-index:60;max-width:86vw;text-align:center}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.mon{display:flex;gap:8px;padding:0 16px 6px;overflow-x:auto}
+.mon button{border-radius:999px;padding:7px 14px;font-size:14px;background:var(--fill);white-space:nowrap}
+.mon button.on{background:var(--blue);color:var(--on-blue);font-weight:600}
+body.busy .btn,body.busy .act{opacity:.5;pointer-events:none}
+</style></head><body>
+
+<div class="wrap">
+  <div class="nav"><span>農十六美家店</span><span class="who" id="who"></span></div>
+  <h1 class="title" id="title">值班</h1>
+  <div class="mon" id="mon" hidden></div>
+
+  <section class="sec" id="pendSec" hidden>
+    <h2>等你核准的同事</h2>
+    <div id="pend" class="group"></div>
+    <p class="foot">核准前請確認 LINE 暱稱真的是本人。</p>
+  </section>
+
+
+  <section class="sec" id="inboxSec">
+    <h2>等你回覆</h2>
+    <div id="inbox" class="sec"></div>
+  </section>
+
+  <section class="sec" id="coverSec">
+    <h2>徵人代班</h2>
+    <div id="covers" class="group"></div>
+  </section>
+
+  <section class="sec">
+    <h2>我的值班</h2>
+    <div id="mine" class="group"></div>
+    <p class="foot">點任何一班就能換，也可以丟出來找人代班。申請 3 天沒人回覆會自動取消。</p>
+  </section>
+
+  <section class="sec">
+    <h2>全店班表</h2>
+    <div class="group cal">
+      <div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>
+      <div class="days" id="days"></div>
+    </div>
+    <div class="legend"><span><b style="color:var(--am)">上</b> 早班</span><span><b style="color:var(--pm)">下</b> 晚班</span><span><b style="color:var(--blue)">藍底</b> 我的班</span><span>框線 申請中</span></div>
+  </section>
+
+  <section class="sec">
+    <h2>本月班次統計</h2>
+    <div id="stats" class="group"></div>
+    <p class="foot">時數：週一到週六每班 6 小時，週日每班 5 小時。</p>
+  </section>
+
+  <section class="sec">
+    <h2>換班紀錄</h2>
+    <div id="log" class="group"></div>
+    <p class="foot">每一筆換班、代班都有紀錄。</p>
+  </section>
+</div>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true">
+  <div class="grab" id="grab"><div class="shead"><div><h3 id="st"></h3><p id="ss"></p></div><button class="act" id="sx" type="button">關閉</button></div></div>
+  <div class="sbody" id="sb"></div>
+</div>
+
+<div class="gate" id="gate"><h2 id="gt">載入中…</h2><p id="gp"></p><div class="group" id="gl" hidden></div></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body></html>
