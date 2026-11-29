@@ -209,6 +209,15 @@ button.grow:active,.gc:active{background:var(--fill)}
 /* 有活動的日子：日期變成淡紅圓底＋紅色粗字（今天是實心紅圓，兩個分得出來），不寫字 */
 .dc.evd .n{background:rgba(255,59,48,.15)!important;color:var(--red)!important;font-weight:700!important;box-shadow:none!important}
 .dc.evd.today .n{background:var(--red)!important;color:#fff!important;box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--red)!important}
+/* 修改班表 */
+.ebar{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:16px;padding:10px 12px 10px 16px}
+.ebar.on{background:var(--accent);color:var(--on-accent)}
+.ebar.on .main span{color:rgba(255,255,255,.85)}
+.ebar .act.solid{background:#fff;color:var(--accent)}
+.nm.ed{background:var(--accent-soft);color:var(--accent);cursor:pointer}
+.nm.ed.mine{background:var(--accent);color:var(--on-accent)}
+.nm.ed:active{opacity:.6}
+@media (min-width:960px){ #p-roster #editBar{grid-column:2;border-radius:14px} .nm.ed{padding:1px 6px;border-radius:6px;margin-left:-6px} }
 .key{display:none;margin:-2px 4px 0;font-size:13px;color:var(--label2)}
 @media (min-width:960px){ .nm .sn{display:none} .nm.wait{color:var(--orange)!important} }
 .more{display:flex;align-items:center;justify-content:space-between;width:100%;height:40px;margin:2px 0 -6px;padding:0;border-top:.5px solid var(--sep);font-size:15px;color:var(--accent);font-weight:500}
@@ -346,6 +355,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
     <section class="sec" id="coverSec" hidden><h2>有人在找代班</h2><div id="covers" class="group"></div></section>
     <section class="sec">
       <div class="seg" id="viewSeg"></div>
+      <div id="editBar" class="ebar" hidden></div>
       <div id="calView" class="sec">
         <div class="group cal"><div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div><div class="days" id="days"></div></div>
         <p class="key">太陽早班、月亮晚班，紅色日期那天有活動。點任何一天可以換班。</p>
@@ -385,6 +395,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=19"></script>
-<script src="app.js?v=19"></script>
+<script src="config.js?v=20"></script>
+<script src="app.js?v=20"></script>
 </body></html>

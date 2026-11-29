@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 19;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 20;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
@@ -85,7 +85,7 @@ const dkey = (d, s) => d + "|" + s;
 const todayStr = () => { const t = new Date(now()); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") };
 const mdw = date => { const k = date + "|am", p = parts(k); return p.m + " 月 " + p.d + " 日 " + wk(k) };
 const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch (e) { } } };
-let tab = "roster", mode = "cal", selDay = "", nextOpen = false, glance = new URLSearchParams(location.search).get("g") === "month" ? "month" : "table";
+let tab = "roster", mode = "cal", selDay = "", nextOpen = false, editMode = false, glance = new URLSearchParams(location.search).get("g") === "month" ? "month" : "table";
 function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent = title; $("gp").textContent = text || ""; const g = $("gl"), b = $("gb"); g.replaceChildren(); b.replaceChildren(); g.hidden = b.hidden = true;
   (list || []).forEach(x => { if (x.classList.contains("btns")) { b.hidden = false; [...x.children].forEach(c => b.append(c)) } else { g.hidden = false; g.append(x) } }) }
 
@@ -122,10 +122,9 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   ["am", "pm"].forEach(s => { const k = dkey(ds, s); if (!R[k]) return; const mineK = R[k] === me, w = waiting(k), who = el("div", "who" + (mineK ? " me" : "")); who.append(el("b", null, R[k] + (mineK ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
     let right = null; if (w) right = el("span", "status wait", S.covers.some(c => c.state === "open" && c.k === k) ? "徵代班中" : "申請中");
     else if (mineK) right = act("換班", () => open({ t: "pick", k })); else if (mk.some(m => ok(m, k))) right = act("跟他換", () => open({ t: "offer", k }));
-    out.push(row("shiftrow", [shiftIcon(s), who, right])) });
+    out.push(row("shiftrow", [shiftIcon(s), who, S.editor ? act("改人", () => open({ t: "edit1", k })) : null, right])) });
   (S.events || []).filter(e => e.date === ds).forEach(e => out.push(row("link", [icon("board", "s"), main(e.name, [e.time, e.place].filter(Boolean).join("・")), chev()], () => open({ t: "event", e }))));
   if (!out.length) out.push(el("div", "empty", "這天沒有排班"));
-  if (S.editor) out.push(row("link", [main("直接修改這天的班", "不用對方同意，改了馬上生效"), chev()], () => open({ t: "edit", ds, s: "am" })));
   return out }
 function setTab(t) { tab = t; try { sessionStorage.setItem("dutyTab", t) } catch (e) { } window.scrollTo(0, 0); render() }
 function renderTabs() {
@@ -174,6 +173,11 @@ function render() {
   const cv = $("covers"); cv.replaceChildren(); const openC = S.covers.filter(c => c.state === "open" && c.from !== me); $("coverSec").hidden = !openC.length;
   openC.forEach(c => { const can = canCover(me, c.k); cv.append(shiftRow(c.k, can ? act("我可以", () => open({ t: "take", c })) : el("span", "status", "你同天有班"))) });
 
+  // 直接修改班表（只有澤君和排班人員看得到）
+  const eb0 = $("editBar"); eb0.replaceChildren(); eb0.hidden = !S.editor; eb0.className = "ebar" + (editMode ? " on" : ""); if (!S.editor) editMode = false;
+  if (S.editor) { const tx = el("div", "main"); tx.append(el("b", null, editMode ? "修改中" : "修改班表"), el("span", null, editMode ? "點月曆上任何一個名字，就能換成別人" : "你可以直接換人，不用對方同意"));
+    const bt = el("button", "act" + (editMode ? " solid" : ""), editMode ? "完成" : "開始修改"); bt.onclick = () => { editMode = !editMode; render() }; eb0.append(tx, bt) }
+
   // 月曆／清單
   const seg = $("viewSeg"); seg.replaceChildren(); [["cal", "月曆"], ["list", "全店清單"]].forEach(([m, n]) => { const b = el("button", mode === m ? "on" : "", n); b.onclick = () => { mode = m; store.set("dutyMode", m); render() }; seg.append(b) });
   $("calView").hidden = false; $("listView").hidden = false;                    // 手機只顯示清單、電腦只顯示月曆，由樣式決定
@@ -181,7 +185,9 @@ function render() {
   for (let d = 1; d <= nDays; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp, w = (ma && waiting(ka)) || (mp && waiting(kp));
     const c = el("button", "dc" + (mine ? " me" : "") + (ds === today ? " today" : "") + (ds === selDay ? " sel" : "") + (dateOf(ka).getDay() === 0 ? " hol" : ""));
     c.append(el("span", "n", String(d)), el("span", "t" + (w ? " wait" : ""), mine ? (w ? "申請中" : ma && mp ? "早晚" : ma ? "早班" : "晚班") : ""));
-    const nm = el("span", "nms"); [["am", ka], ["pm", kp]].forEach(([s, k]) => { const x = el("span", "nm" + (R[k] === me ? " mine" : "")); const nmv = R[k] || "—"; x.append(shiftIcon(s), el("span", "fn", nmv), el("span", "sn", nmv.length > 2 ? nmv.slice(-2) : nmv)); if (R[k] === me && waiting(k)) x.classList.add("wait"); nm.append(x) }); c.append(nm);
+    const nm = el("span", "nms"); [["am", ka], ["pm", kp]].forEach(([s, k]) => { const x = el("span", "nm" + (R[k] === me ? " mine" : "")); const nmv = R[k] || "—"; x.append(shiftIcon(s), el("span", "fn", nmv), el("span", "sn", nmv.length > 2 ? nmv.slice(-2) : nmv)); if (R[k] === me && waiting(k)) x.classList.add("wait");
+      if (S.editor && editMode) { x.classList.add("ed"); x.setAttribute("role", "button"); x.onclick = ev => { ev.stopPropagation(); open({ t: "edit1", k }) } }
+      nm.append(x) }); c.append(nm);
     if (evOn(ds).length) c.classList.add("evd");   // 有活動：日期變成紅色圓標，不寫字
     c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無")); c.onclick = () => { selDay = ds; render() }; days.append(c) }
 
@@ -236,17 +242,9 @@ function render() {
 function drawSheet() {
   const sb = $("sb"); sb.replaceChildren(); const v = view, R = roster(), head = (t, s) => { $("st").textContent = t; $("ss").textContent = s || "" };
   if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : "點名字旁邊的按鈕就能換班"); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
-  } else if (v.t === "edit") { const k = dkey(v.ds, v.s), cur = R[k] || ""; head("直接改班", mdw(v.ds) + "・" + sName(v.s) + (cur ? "，現在是 " + cur : "，現在沒排人"));
-    const seg = el("div", "seg"); [["am", "早班"], ["pm", "晚班"]].forEach(([x, n]) => { const b = el("button", v.s === x ? "on" : "", n); b.onclick = () => { v.s = x; drawSheet() }; seg.append(b) }); sb.append(seg);
-    const g = el("div", "group"), sameDay = R[other(k)];
-    (S.names || []).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row("", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班" : ""), isCur || busyDay ? null : chev()], isCur || busyDay ? null : () => open({ t: "editok", ds: v.ds, s: v.s, name: n, cur }))) });
-    sb.append(g);
-  } else if (v.t === "editok") { head("確定修改？", mdw(v.ds) + " " + sName(v.s));
-    const c = el("div", "card"), p = el("div", "pair"), a = el("div"), b2 = el("div"); a.append(el("b", null, v.cur || "沒排人"), el("span", null, "原本")); b2.append(el("b", null, v.name), el("span", null, "改成")); p.append(a, el("i", null, "→"), b2); c.append(p); sb.append(c);
-    const b = el("button", "btn", "確定修改"); b.onclick = () => send("setShift", { k: dkey(v.ds, v.s), name: v.name }, "已改成 " + v.name); sb.append(b);
-  } else if (v.t === "fixname") { head("他其實是誰？", "LINE 暱稱「" + (v.p.nick || "沒有") + "」選了 " + v.p.name + "。點對的名字，會直接改好並核准");
-    const taken = (S.members || []).filter(m => m.sub !== v.p.sub && m.status !== "已退回").map(m => m.name), g = el("div", "group");
-    (S.names || []).filter(n => taken.indexOf(n) < 0).forEach(n => g.append(row("", [main(n, n === v.p.name ? "他自己選的" : ""), chev()], () => send("approve", { sub: v.p.sub, name: n }, "已核准為 " + n))));
+  } else if (v.t === "edit1") { const k = v.k, cur = R[k] || "", sameDay = R[other(k)]; head("這一班改成誰", full(k) + (cur ? "，現在是 " + cur : "，現在沒排人") + "。點名字就直接改好");
+    const g = el("div", "group");
+    (S.names || []).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row("", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班，不能選" : ""), isCur || busyDay ? null : chev()], isCur || busyDay ? null : () => send("setShift", { k, name: n }, full(k) + " 已改成 " + n))) });
     sb.append(g);
   } else if (v.t === "pick") { head("想換到哪一班", "要換掉的是 " + full(v.k));
     const seg = el("div", "seg"); [["all", "全部"], ["am", "早班"], ["pm", "晚班"]].forEach(([f, n]) => { const b = el("button", filter === f ? "on" : "", n); b.onclick = () => { filter = f; drawSheet() }; seg.append(b) }); sb.append(seg);
