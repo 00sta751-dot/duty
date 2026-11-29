@@ -41,10 +41,14 @@ async function api(action, extra) {
   try {
     const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, idToken: await token() }, extra || {})) });
     const j = await res.json();
-    if (j.error === "LOGIN") { if (DEV) { gate("登入失敗", "測試身分無效"); return false } relogin(); return false }
-    if (j.error) { toast(j.error); busy = false; if (action !== "state") await api("state"); return false }
+    if (j.error === "LOGIN") {
+      const tried = sessionStorage.getItem("dutyRelogin");
+      if (DEV || tried || liff.isInClient()) { sessionStorage.removeItem("dutyRelogin"); gate("登入驗證沒過", "請截圖這個畫面給澤君。原因：" + (j.detail || "不明")); return false }
+      sessionStorage.setItem("dutyRelogin", "1"); relogin(); return false }
+    sessionStorage.removeItem("dutyRelogin");
+    if (j.error) { if (!S && action === "state") { gate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false } toast(j.error); busy = false; if (action !== "state") await api("state"); return false }
     apply(j); return true;
-  } catch (e) { toast("連線失敗，請再試一次"); return false }
+  } catch (e) { if (S) toast("連線失敗，請再試一次"); else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）"); return false }
   finally { busy = false; document.body.classList.remove("busy") }
 }
 function apply(j) {
@@ -167,7 +171,8 @@ scrim.onclick = close; $("sx").onclick = close;
 /* ---------- 啟動 ---------- */
 (async () => {
   try {
-    if (!DEV) { await liff.init({ liffId: CFG.liffId }); if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href.split("#")[0] }); return } }
+    if (!DEV) { $("gp").textContent = "正在連接 LINE…"; await liff.init({ liffId: CFG.liffId }); if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href.split("#")[0] }); return } }
+    $("gp").textContent = "正在讀取班表…";
     await api("state");
     document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) api("state") });
     setInterval(() => { if (!document.hidden && !view && S) api("state") }, 60000);
