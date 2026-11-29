@@ -1,9 +1,12 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 22;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 23;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
-    if (j.v > APP_VER && !view && !busy && sessionStorage.getItem("dutyVerTried") !== String(j.v)) { sessionStorage.setItem("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } } catch (e) { }
+    if (!(j.v > APP_VER) || sessionStorage.getItem("dutyVerTried") === String(j.v)) return;
+    for (let i = 0; i < 100 && busy; i++) await new Promise(r => setTimeout(r, 150));   // 有請求在跑就等它結束再換版（不能直接跳過：背景讀取幾乎每次都同時在跑，跳過就等於永遠不更新）
+    if (busy || view) return;                                                          // 面板開著（可能正在打字）就先不換，下一輪再試
+    sessionStorage.setItem("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } catch (e) { }
 }
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
@@ -230,8 +233,8 @@ function render() {
   $("addNoteBtn").hidden = $("addEventBtn").hidden = !S.admin; $("addNoteBtn").onclick = () => open({ t: "addNote" }); $("addEventBtn").onclick = () => open({ t: "addEvent" });
 
   // 許願池
-  $("wishBtn").onclick = () => open({ t: "addWish" }); $("wishSec").hidden = !S.admin;
-  if (S.admin) { const ws = (S.wishes || []).slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
+  $("wishBtn").onclick = () => open({ t: "addWish" }); $("wishSec").hidden = !S.wishes;
+  if (S.wishes) { const ws = (S.wishes || []).slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
     ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true)); d.append(h, el("small", null, w.at), el("p", null, w.text)); wl.append(d) });
     if (!ws.length) wl.append(el("div", "empty", "還沒有人許願")) }
 
@@ -294,14 +297,21 @@ function drawSheet() {
     sb.append(field("我的願望", tx), al, b);
   } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
     const g = el("div", "group");
-    const staff = S.staff || [];
-    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), st = staff.indexOf(n) >= 0;
-      g.append(row("", [main(n + (st ? "・可排班" : ""), m ? "LINE 暱稱：" + (m.nick || "沒有") + (m.status === "管理員" ? "・管理員" : m.status === "待核准" ? "・待核准" : "") : "還沒登入"),
-        st ? act("取消排班", () => send("delStaff", { name: n }, "已取消")) : null,
-        m && m.status !== "管理員" ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
+    const staff = S.staff || [], ROLE = { "全權限": "全權限", "排班": "可排班", "一般": "只能看" };
+    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), st = staff.find(x => x.name === n), boss = m && m.status === "管理員";
+      g.append(row("", [main(n + (boss ? "・管理員" : st ? "・" + ROLE[st.role] : ""), m ? "LINE 暱稱：" + (m.nick || "沒有") + (m.status === "待核准" ? "・待核准" : "") : "還沒登入"),
+        boss ? null : act("權限", () => open({ t: "role", name: n, cur: st ? st.role : "" })),
+        m && !boss ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
     sb.append(g);
-    const ni = input("text", "名字，例如秘書的名字", 20), ab = el("button", "btn gray", "設為排班人員"); ab.onclick = () => { if (!ni.value.trim()) { $("ss").textContent = "請先填名字"; return } send("addStaff", { name: ni.value.trim() }, ni.value.trim() + " 可以排班了") };
-    sb.append(field("讓誰可以直接改班（不在班表上的人也可以，例如秘書）", ni), ab);
+    const ni = input("text", "名字，例如店長、秘書的名字", 20), ab = el("button", "btn gray", "新增這個人"); ab.onclick = () => { const nm = ni.value.trim(); if (!nm) { $("ss").textContent = "請先填名字"; return } open({ t: "role", name: nm, cur: "", fresh: true }) };
+    sb.append(field("加入不在班表上的人（店長、秘書、美編、助理）", ni), ab);
+  } else if (v.t === "role") { head(v.name + " 的權限", v.fresh ? "選一種，他之後點連結就選得到自己的名字" : "點一種就直接改好");
+    const g = el("div", "group"), opt = (role, title, sub) => g.append(row(v.cur === role ? "cur" : "", [main(title, sub), v.cur === role ? el("span", "status ok", "✓") : chev()], v.cur === role ? null : () => send("addStaff", { name: v.name, role }, v.name + "：" + title)));
+    opt("全權限", "全權限", "核准同事、發公告活動、直接改班、管人員。許願池還是只有你看得到");
+    opt("排班", "可排班", "可以直接改班，其他跟一般同事一樣");
+    opt("一般", "只能看", "看班表、公告、活動，可以許願");
+    sb.append(g);
+    if (v.cur) { const b = el("button", "btn red", "拿掉他的權限設定"); b.onclick = () => send("delStaff", { name: v.name }, "已拿掉"); sb.append(b) }
   } else if (v.t === "log") { head("操作紀錄", "最新的在最上面，只有你看得到");
     const g = el("div", "group"); sb.append(g);
     if (!v.rows) { g.append(el("div", "empty", "讀取中")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
@@ -312,7 +322,7 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
-const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1 };
+const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
 async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (okk) { close(); toast(done) } else if (!(v0 && FORM[v0.t])) close() }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
