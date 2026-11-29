@@ -7,18 +7,18 @@
 /* 版面：iOS 內建 app 的樣子。大標題＋半透明置頂列；分組清單卡片；月曆；換班一律從底部面板完成，面板可往下拖關閉。 */
 :root{
   --bg:#f2f2f7; --card:#ffffff; --label:#000000; --label2:#6c6c70; --label3:#aeaeb2; --sep:#d1d1d6; --fill:#e9e9ee;
-  --blue:#007aff; --on-blue:#ffffff; --am:#c25e00; --am-bg:#fff0d9; --pm:#4b49c8; --pm-bg:#e9e8fb;
+  --blue:#007aff; --on-blue:#ffffff; --am:#5c2c00; --am-bg:#ffc170; --pm:#1f1c7a; --pm-bg:#bdbaff; --me-bg:#0058c4;
   --green:#248a3d; --red:#d70015; --bar:rgba(242,242,247,.72); --scrim:rgba(0,0,0,.32);
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang TC","Helvetica Neue","Microsoft JhengHei",system-ui,sans-serif;
   --ease:cubic-bezier(.32,.72,0,1);
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#000000; --card:#1c1c1e; --label:#ffffff; --label2:#98989f; --label3:#636366; --sep:#38383a; --fill:#2c2c2e;
-  --blue:#0a84ff; --on-blue:#ffffff; --am:#ffb340; --am-bg:#3a2a0c; --pm:#a5a3ff; --pm-bg:#26254d;
+  --blue:#0a84ff; --on-blue:#ffffff; --am:#ffd08a; --am-bg:#7d4800; --pm:#e2e1ff; --pm-bg:#403e9c; --me-bg:#0a72e8;
   --green:#30d158; --red:#ff453a; --bar:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.55); color-scheme:dark } }
 :root[data-theme="dark"]{
   --bg:#000000; --card:#1c1c1e; --label:#ffffff; --label2:#98989f; --label3:#636366; --sep:#38383a; --fill:#2c2c2e;
-  --blue:#0a84ff; --on-blue:#ffffff; --am:#ffb340; --am-bg:#3a2a0c; --pm:#a5a3ff; --pm-bg:#26254d;
+  --blue:#0a84ff; --on-blue:#ffffff; --am:#ffd08a; --am-bg:#7d4800; --pm:#e2e1ff; --pm-bg:#403e9c; --me-bg:#0a72e8;
   --green:#30d158; --red:#ff453a; --bar:rgba(0,0,0,.6); --scrim:rgba(0,0,0,.55); color-scheme:dark }
 body{background:var(--bg);color:var(--label);font-family:var(--font);font-size:17px;line-height:1.3;-webkit-font-smoothing:antialiased;
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 56px}
@@ -84,11 +84,14 @@ button.row:active{background:var(--fill)}
 .dc .n{font-size:15px;font-variant-numeric:tabular-nums;line-height:1.2}
 .dc.sun .n{color:var(--label2)}
 .nm{width:100%;font-size:11px;line-height:1.45;text-align:center;border-radius:5px;white-space:nowrap;overflow:hidden}
-.nm.am{color:var(--am)} .nm.pm{color:var(--pm)}
-.nm.me{background:var(--blue);color:var(--on-blue);font-weight:600}
+.nm{font-weight:500}
+.nm.am{background:var(--am-bg);color:var(--am)} .nm.pm{background:var(--pm-bg);color:var(--pm)}
+.nm.me{background:var(--me-bg);color:#fff;font-weight:700}
 .nm.wait{box-shadow:inset 0 0 0 1px currentColor}
 .legend{display:flex;gap:14px;flex-wrap:wrap;margin:0 16px;font-size:13px;color:var(--label2)}
 .legend b{font-weight:600}
+.legend .lg{width:auto;padding:2px 9px;font-size:12px}
+.dc{gap:3px}
 
 /* 底部面板 */
 .scrim{position:fixed;inset:0;background:var(--scrim);z-index:20;opacity:0;transition:opacity .3s var(--ease);pointer-events:none}
@@ -182,7 +185,7 @@ body.busy .btn,body.busy .act{opacity:.5}
       <div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div>
       <div class="days" id="days"></div>
     </div>
-    <div class="legend"><span><b style="color:var(--am)">上</b> 早班</span><span><b style="color:var(--pm)">下</b> 晚班</span><span><b style="color:var(--blue)">藍底</b> 我的班</span><span>框線 申請中</span></div>
+    <div class="legend"><span class="nm am lg">早班</span><span class="nm pm lg">晚班</span><span class="nm me lg">我的班</span><span class="nm am wait lg">申請中</span></div>
   </section>
 
   <section class="sec">
@@ -212,6 +215,6 @@ body.busy .btn,body.busy .act{opacity:.5}
 <div class="gate" id="gate"><h2 id="gt">載入中…</h2><p id="gp"></p><div class="group" id="gl" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="config.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body></html>
