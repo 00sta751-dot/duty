@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 32;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 33;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -95,7 +95,7 @@ async function checkVersion() {
 }
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
-let S = null, me = "", ym = "", view = null, filter = "all", busy = false, skew = 0;
+let S = null, me = "", ym = "", view = null, busy = false, skew = 0;
 let confirmedState = null, requestTail = Promise.resolve(), requestCount = 0;
 let waitingForApproval = false;
 const pendingQuick = new Set(), quickIssues = new Map();
@@ -113,12 +113,20 @@ const other = k => { const [d, s] = k.split("|"); return d + "|" + (s === "am" ?
 const now = () => Date.now() + skew;
 const roster = () => S.roster;
 const ALL = () => Object.keys(S.roster).filter(k => k.slice(0, 7) === ym).sort((a, b) => a.slice(0, 10) === b.slice(0, 10) ? (a < b ? -1 : 1) : (a < b ? -1 : 1));
-const waiting = k => S.reqs.some(r => r.state === "wait" && (r.a === k || r.b === k)) || S.covers.some(c => c.state === "open" && c.k === k);
+const waiting = (k, exceptId) => S.reqs.some(r => (!exceptId || r.id !== exceptId) && r.state === "wait" && (r.a === k || r.b === k)) || S.covers.some(c => c.state === "open" && c.k === k);
 const left = x => Math.max(0, Math.ceil((x.at + LIMIT * DAY - now()) / DAY));
 const clash = (who, give, take) => { const o = other(take); return o !== give && roster()[o] === who };
 const canCover = (who, k) => roster()[k] !== who && !clash(who, k, k);
 const dayHours = k => isSun(k) ? 5 : 6;
-const ok = (mine, theirs) => mine !== theirs && roster()[theirs] && roster()[theirs] !== me && !waiting(mine) && !waiting(theirs) && !clash(me, mine, theirs) && !clash(roster()[theirs], theirs, mine);
+function ok(a, b, exceptId) {
+  const from = roster()[a], to = roster()[b];
+  return from && to && from !== to && a.slice(0, 7) === b.slice(0, 7) &&
+    !waiting(a, exceptId) && !waiting(b, exceptId) && !clash(from, a, b) && !clash(to, b, a);
+}
+function swapChoices(r) {
+  if (r.state !== "wait" || r.to !== me || roster()[r.a] !== r.from || left(r) === 0) return [];
+  return Object.keys(roster()).filter(k => roster()[k] === me && ok(r.a, k, r.id)).sort();
+}
 const myKeys = () => ALL().filter(k => roster()[k] === me);
 const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便", cancel: "已撤回", expired: "班表已變更，申請失效", timeout: "超過 3 天沒回覆，已取消", open: "徵代班中", taken: "已有人接手" };
 
@@ -254,8 +262,8 @@ function retryGate(title, detail, label = '重新讀取') {
 }
 
 /* 存在手機裡的那一份只留班表、公告、活動、換班狀態：願望、成員名單、紀錄、通行證一律不存，換人用同一支手機也看不到上一位的 */
-function publicCache(j) { return { me: j.me, roster: j.roster, reqs: j.reqs || [], covers: j.covers || [], notes: j.notes || [], events: j.events || [], now: j.now, admin: false, editor: false, myWishes: [] } }
-function wipePrivate() { ["wishList", "myWish", "pend", "adminLog", "sb", "communityList", "communityPast", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function publicCache(j) { return { me: j.me, roster: j.roster, reqs: (j.reqs || []).map(({ note, ...record }) => record), covers: j.covers || [], notes: j.notes || [], events: j.events || [], now: j.now, admin: false, editor: false, myWishes: [] } }
+function wipePrivate() { ["wishList", "myWish", "pend", "adminPend", "adminLog", "sb", "communityList", "communityPast", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function apply(j, cached = false) {
   waitingForApproval = j.need === 'wait';
   const identityChanged = j.need || (me && j.me !== me);
@@ -295,6 +303,14 @@ function main(title, sub) { const m = el("div", "main"); m.append(el("b", null, 
 function dateBox(k) { const x = el("div", "date"); x.append(el("b", null, String(parts(k).d)), el("small", null, wk(k))); return x }
 function shiftRow(k, right, onTap) { const p = parts(k), who = roster()[k] || "沒排人"; return row("", [dateBox(k), shiftIcon(p.s), main(who + (who === me ? "（我）" : ""), sName(p.s) + " " + hours(k)), right], onTap) }
 function pair(r) { const g = el("div", "pair"), side = (n, k) => { const x = el("div"); x.append(el("b", null, n), el("span", null, full(k))); return x }; g.append(side(r.from, r.a), el("i", null, "⇄"), side(r.to, r.b)); return g }
+function swapSummary(r) {
+  if (r.b) return pair(r);
+  return main(r.from + " 想用 " + full(r.a) + " 跟" + (r.to === me ? "你" : r.to) + "換班",
+    r.state === "wait" && r.from === me ? "等 " + r.to + " 挑班" : "");
+}
+function appendSwapNote(parent, r) {
+  if (r.note && (r.from === me || r.to === me)) parent.append(el("p", "swap-note", r.note));
+}
 function act(txt, fn, red) { const b = el("button", "act" + (red ? " red" : ""), txt); b.onclick = e => { e.stopPropagation(); fn() }; return b }
 function recordShareButton(type, id) {
   if (!validSharedId(id)) return null;
@@ -336,10 +352,23 @@ function setTab(t) { tab = t; try { sessionStorage.setItem("dutyTab", t) } catch
 function renderTabs() {
   const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["community", "投票點餐", "poll"], ["wish", "許願池", "wish"]]; if (S.admin) defs.push(["admin", "管理", "admin"]);
   if (!defs.some(d => d[0] === tab)) tab = "roster";
-  const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length + (S.pending || []).length };
+  const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length, admin: (S.pending || []).length };
   badge.community = (S.polls || []).filter(x => !x.closed && !x.voted).length + (S.orders || []).filter(x => !x.closed && !x.ordered).length;
   const t = $("tabs"); t.replaceChildren();
-  defs.forEach(([id, name, ic]) => { const b = el("button", tab === id ? "on" : ""); b.append(icon(ic), el("span", null, name)); if (badge[id]) b.append(el("i", null, String(badge[id]))); b.setAttribute("aria-current", tab === id ? "page" : "false"); b.onclick = () => setTab(id); t.append(b); $("p-" + id).hidden = tab !== id });
+  defs.forEach(([id, name, ic]) => {
+    const b = el("button", tab === id ? "on" : "");
+    b.append(icon(ic), el("span", null, name));
+    if (badge[id]) {
+      const count = el("i");
+      count.setAttribute("data-count", String(badge[id]));
+      count.setAttribute("aria-hidden", "true");
+      b.setAttribute("aria-label", name);
+      b.setAttribute("aria-description", badge[id] + (id === "admin" ? " 人待核准" : " 筆待處理"));
+      b.append(count);
+    }
+    b.setAttribute("aria-current", tab === id ? "page" : "false");
+    b.onclick = () => setTab(id); t.append(b); $("p-" + id).hidden = tab !== id;
+  });
   ["roster", "board", "community", "wish", "admin"].forEach(id => { if (!defs.some(d => d[0] === id)) $("p-" + id).hidden = true });
 }
 
@@ -352,14 +381,33 @@ function render() {
   if (selDay && selDay.slice(0, 7) !== ym) selDay = "";                             // 沒點日期時不顯示當日明細，畫面比較乾淨
 
   // 等你核准
-  const pend = $("pend"); pend.replaceChildren(); const pl = S.pending || []; $("pendSec").hidden = !pl.length;
-  pl.forEach(p => pend.append(row("", [main(p.name, "LINE 暱稱：" + (p.nick || "沒有")), act("退回", () => api("reject", { sub: p.sub }), true), act("改", () => open({ t: "fixname", p })), act("核准", () => api("approve", { sub: p.sub }))])));
+  const pending = S.admin ? S.pending || [] : [];
+  for (const id of ["pend", "adminPend"]) {
+    const list = $(id);
+    list.replaceChildren();
+    $(id + "Sec").hidden = !pending.length;
+    for (const p of pending) {
+      list.append(row("", [
+        main(p.name, "LINE 暱稱：" + (p.nick || "沒有")),
+        act("退回", () => api("reject", { sub: p.sub }), true),
+        act("改", () => open({ t: "fixname", p })),
+        act("核准", () => api("approve", { sub: p.sub }))
+      ]));
+    }
+  }
 
   // 有人想跟你換班
   const inbox = $("inbox"); inbox.replaceChildren(); const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
-  inc.forEach(r => { const c = el("div", "card"), b = el("div", "btns"), n = el("button", "btn gray", "不方便"), yb = el("button", "btn", "同意換班");
-    yb.onclick = () => api("accept", { id: r.id }).then(k => k && toast("已換班")); n.onclick = () => api("decline", { id: r.id });
-    b.append(n, yb); c.append(pair(r), el("span", "meta", "還剩 " + left(r) + " 天可以回覆"), b); inbox.append(c) });
+  inc.forEach(r => {
+    const card = el("div", "card"), buttons = el("div", "btns");
+    card.append(swapSummary(r)); appendSwapNote(card, r);
+    buttons.append(communityButton("不方便", () => api("decline", { id: r.id }).then(k => k && toast("已回覆不方便")), "gray"));
+    if (r.b) buttons.append(communityButton("同意換班", () => api("accept", { id: r.id }).then(k => k && toast("已換班"))));
+    else if (swapChoices(r).length) buttons.append(communityButton("挑一班給他", () => open({ t: "swap", id: r.id })));
+    else card.append(el("span", "meta", "這個月沒有可以拿來換的班。"));
+    card.append(el("span", "meta", "還剩 " + left(r) + " 天可以回覆"), buttons);
+    inbox.append(card);
+  });
 
   // 下一班（點一下展開，看接下來還有哪些班）
   const nx = $("next"); nx.replaceChildren(); const mineAll = Object.keys(R).filter(k => R[k] === me && k.slice(0, 10) >= today).sort(), upcoming = mineAll[0];
@@ -429,9 +477,10 @@ function render() {
     hb.onclick = () => { histOpen = !histOpen; render() }; log.hidden = !histOpen }
   chist.forEach(c => log.append(row("", [main(c.from + " 找代班", full(c.k) + (c.by ? "，" + c.by + " 接手" : "")), c.state === "open" && c.from === me ? act("撤回", () => api("unpost", { id: c.id }), true) : el("span", "status " + (c.state === "taken" ? "ok" : c.state === "open" ? "wait" : "expired"), LABEL[c.state] || c.state)])));
   hist.forEach(r => {
-    const m = el("div", "main"); m.append(pair(r));
+    const m = el("div", "main"); m.append(swapSummary(r));
     const pending = r.state === "wait" && r.from === me;
-    log.append(row("", [m, pending ? recordShareButton("swap", r.id) : null, pending ? act("撤回", () => api("withdraw", { id: r.id }), true) : el("span", "status " + r.state, r.state === "wait" && r.to === me ? "等你回覆" : LABEL[r.state] || r.state)]));
+    const status = r.state === "wait" && r.to === me ? act(r.b ? "去回覆" : "去挑班", () => open({ t: "swap", id: r.id })) : el("span", "status " + r.state, LABEL[r.state] || r.state);
+    log.append(row("swap-history", [m, pending ? recordShareButton("swap", r.id) : null, pending ? act("撤回", () => api("withdraw", { id: r.id }), true) : status]));
   });
 
   // 公告
@@ -479,6 +528,7 @@ function drawSheet() {
   sb.replaceChildren();
   sheet.classList.toggle("community-sheet", communityViews.includes(v.t));
   sb.classList.toggle("dock-body", ['addPoll', 'addOrder', 'order'].includes(v.t));
+  if (!window.__dockGuard && sb.addEventListener) { window.__dockGuard = 1; sb.addEventListener("scroll", () => { if (sb.classList.contains("dock-body") && sb.scrollTop) sb.scrollTop = 0 }) }   // 舊版瀏覽器不支援 clip 時的保險：外層不准被捲，只能捲裡面的清單
   if (communityViews.includes(v.t)) {
     drawCommunity(sb, v, head);
     if (saved && v.scrollNode) {
@@ -504,35 +554,32 @@ function drawSheet() {
     const g = el("div", "group");
     (S.names || []).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row("", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班，不能選" : ""), isCur || busyDay ? null : chev()], isCur || busyDay ? null : () => send("setShift", { k, name: n }, full(k) + " 已改成 " + n))) });
     sb.append(g);
-  } else if (v.t === "pick") { head("想換到哪一班", "要換掉的是 " + full(v.k));
-    const seg = el("div", "seg"); [["all", "全部"], ["am", "早班"], ["pm", "晚班"]].forEach(([f, n]) => { const b = el("button", filter === f ? "on" : "", n); b.onclick = () => { filter = f; drawSheet() }; seg.append(b) }); sb.append(seg);
+  } else if (v.t === "pick") { head("想找誰換班", "用你的 " + full(v.k) + "，讓同事挑一班跟你換。");
+    const counts = new Map(), group = el("div", "group");
+    if (R[v.k] === me) ALL().filter(k => ok(v.k, k)).forEach(k => counts.set(R[k], (counts.get(R[k]) || 0) + 1));
+    counts.forEach((count, to) => group.append(row("", [main(to, "可換 " + count + " 班"), chev()], () => open({ t: "confirm", a: v.k, to }))));
+    if (!counts.size) group.append(el("div", "empty", "這個月沒有可以和你換這一班的同事。"));
+    sb.append(group);
     const cg = el("div", "group"); cg.append(row("link", [main("找人代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k }))); sb.append(cg);
-    const list = ALL().filter(k => ok(v.k, k) && (filter === "all" || parts(k).s === filter)), g = el("div", "group");
-    if (!list.length) g.append(el("div", "empty", "沒有可以換的班"));
-    list.forEach(k => g.append(shiftRow(k, chev(), () => open({ t: "confirm", a: v.k, b: k })))); sb.append(g);
   } else if (v.t === "offer") { head("拿哪一班跟他換", "想要 " + R[v.k] + " 的 " + full(v.k));
     const g = el("div", "group"), list = myKeys().filter(m => ok(m, v.k)); if (!list.length) g.append(el("div", "empty", "沒有可以拿來換的班"));
     list.forEach(m => g.append(shiftRow(m, chev(), () => open({ t: "confirm", a: m, b: v.k })))); sb.append(g);
   } else if (v.t === "confirm") {
     const to = v.to || (v.to = R[v.b]);
-    head("送出換班申請", to + " 同意後，班表會自動更新");
-    const g = el("div", "card"); g.append(pair({ from: me, a: v.a, to, b: v.b })); sb.append(g);
-    const b = el("button", "btn", "送出申請");
-    b.onclick = () => communitySubmit("request", { a: v.a, b: v.b, to, op: v.op || (v.op = opId()) }, "已送出換班申請", b);
-    sb.append(b);
-  } else if (v.t === "swap") {
-    const r = S.reqs.find(x => x.id === v.id && (x.from === me || x.to === me));
-    if (!r) { head("找不到這筆換班申請", "請回班表查看換班紀錄。"); return }
-    head(r.to === me ? r.from + "想跟你換班" : "你的換班申請", r.to === me && r.state === "wait" ? "等你回覆" : LABEL[r.state]);
-    const card = el("div", "card"); card.append(pair(r)); sb.append(card);
-    if (r.state === "wait") {
-      if (r.to === me) {
-        const buttons = el("div", "btns");
-        buttons.append(communityButton("不方便", () => send("decline", { id: r.id }, "已回覆不方便"), "gray"),
-          communityButton("同意換班", () => send("accept", { id: r.id }, "已換班")));
-        sb.append(buttons);
-      } else { const share = recordShareButton("swap", r.id); if (share) sb.append(share) }
+    let note;
+    if (v.b) {
+      head("送出換班申請", to + " 同意後，班表會自動更新");
+      const card = el("div", "card"); card.append(pair({ from: me, a: v.a, to, b: v.b })); sb.append(card);
+    } else {
+      head("請 " + to + " 挑班", "你給出 " + full(v.a) + "，由對方選一班來換。");
+      note = input("text", "想跟對方說什麼？");
+      const limit = () => { const chars = Array.from(note.value); if (chars.length > 30) note.value = chars.slice(0, 30).join("") };
+      note.oninput = e => { if (!e?.isComposing) limit() }; note.oncompositionend = limit;
+      sb.append(field("附言（選填，最多 30 字）", note));
     }
+    const submit = communityButton(v.b ? "送出申請" : "送出", () => submitSwap(v, submit, note)); sb.append(submit);
+  } else if (v.t === "swap") {
+    drawSwap(sb, v, head);
   } else if (v.t === "post") { head("找人代班", "有人接手後班表會自動更新，3 天沒人接自動取消");
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
     const b = el("button", "btn", "送出"); b.onclick = () => send("post", { k: v.k }, "已送出"); sb.append(b);
@@ -619,6 +666,72 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
+
+async function submitSwap(v, button, note) {
+  if (v.sending) return;
+  const extra = v.attempt || { a: v.a, to: v.to, op: opId() };
+  if (!v.attempt) {
+    if (v.b) extra.b = v.b;
+    else if (note.value.trim()) extra.note = Array.from(note.value.trim()).slice(0, 30).join("");
+    v.attempt = extra;
+  }
+  v.sending = true; button.disabled = true; button.textContent = "送出中…";
+  if (note) note.disabled = true;
+  let createdId, uncertain = false, reason;
+  const result = await api("request", extra, null, (message, unknown) => { reason = message; uncertain = unknown }, id => { createdId = id });
+  v.sending = false;
+  if (view !== v) return;
+  if (!result) {
+    if (!uncertain) { v.attempt = null; if (note) note.disabled = false }
+    if (reason) $("ss").textContent = reason + (uncertain ? "，可再試一次確認結果。" : "");
+    button.disabled = false; button.textContent = "再試一次"; return;
+  }
+  // 正式後端提供 createdId；舊版回應只帶班表。每班唯一的待回覆申請可精確對回這次送出的兩人與班別。
+  if (!createdId) {
+    const matches = S.reqs.filter(r => r.from === me && r.to === extra.to && r.a === extra.a &&
+      (r.b || "") === (extra.b || "") && r.state === "wait");
+    if (matches.length === 1) createdId = matches[0].id;
+  }
+  if (createdId) open({ t: "swap", id: createdId, justSent: true });
+  else { histOpen = true; close(); toast("申請已送出，請在換班紀錄查看最新狀態") }
+}
+
+function drawSwap(sb, v, head) {
+  const r = S.reqs.find(x => x.id === v.id && (x.from === me || x.to === me));
+  if (!r) { head("找不到這筆換班申請", "請回班表查看換班紀錄。"); return }
+  const pending = r.state === "wait", recipient = r.to === me;
+  const decline = () => communityButton("不方便", () => send("decline", { id: r.id }, "已回覆不方便"), "gray");
+  if (pending && recipient && !r.b) {
+    const keys = swapChoices(r);
+    if (v.b && keys.includes(v.b)) {
+      head("確認換班", "確定後，班表會立即更新。");
+      const card = el("div", "card"); card.append(pair({ from: "你的班", a: v.b, to: r.from + "的班", b: r.a }));
+      const buttons = el("div", "btns"); buttons.append(
+        communityButton("重選", () => open({ t: "swap", id: r.id }), "gray"),
+        communityButton("確定換班", () => send("accept", { id: r.id, b: v.b }, "已換班")));
+      sb.append(card, buttons); return;
+    }
+    head(r.from + "想用 " + full(r.a) + " 跟你換班", keys.length ? "挑你要給他的一班" : "這個月沒有可以拿來換的班。");
+    appendSwapNote(sb, r);
+    if (keys.length) {
+      const list = el("div", "group");
+      keys.forEach(k => list.append(row("", [shiftIcon(parts(k).s), main(full(k), hours(k)), chev()], () => open({ t: "swap", id: r.id, b: k }))));
+      sb.append(list);
+    }
+    sb.append(decline()); return;
+  }
+  const title = recipient ? r.from + "想跟你換班" : v.justSent && pending ? "已送出換班申請" : "你的換班申請";
+  head(title, pending && recipient ? "等你回覆" : LABEL[r.state]);
+  const card = el("div", "card"); card.append(swapSummary(r)); appendSwapNote(card, r); sb.append(card);
+  if (!pending) return;
+  if (recipient) {
+    const buttons = el("div", "btns"); buttons.append(decline(), communityButton("同意換班", () => send("accept", { id: r.id }, "已換班")));
+    sb.append(buttons);
+  } else {
+    const share = recordShareButton("swap", r.id); if (share) sb.append(share);
+  }
+}
+
 /* ---------- 投票點餐 ---------- */
 let communityHistory = false;
 const communityViews = ['addPoll', 'addOrder', 'poll', 'order', 'orderEdit', 'copyOrder'];
@@ -627,7 +740,7 @@ function communityButton(text, fn, cls) { const b = el('button', 'btn' + (cls ? 
 function renderCommunity() {
   const page = $('communityList'); if (!page) return;
   const create = $('communityCreate'); create.replaceChildren();
-  if (S.editor) { const mk = (t, fn) => { const b = el('button', 'cnew'); b.append(el('i', null, '+'), el('span', null, t)); b.onclick = fn; return b }; create.append(mk('發起投票', () => open({ t: 'addPoll' })), mk('發起點餐', () => open({ t: 'addOrder' }))) }
+  if (S.editor) { const mk = (t, fn) => { const b = el('button', 'cnew'); b.append(el('span', null, t)); b.setAttribute('aria-label', t); b.onclick = fn; return b }; create.append(mk('發起投票', () => open({ t: 'addPoll' })), mk('發起點餐', () => open({ t: 'addOrder' }))) }
   const list = (S.polls || []).map(x => ({ x, t: 'poll' })).concat((S.orders || []).map(x => ({ x, t: 'order' })));
   const live = list.filter(v => !v.x.closed).sort((a, b) => (a.x.until || Infinity) - (b.x.until || Infinity) || b.x.at - a.x.at);
   const past = list.filter(v => v.x.closed).sort((a, b) => b.x.at - a.x.at);
@@ -782,9 +895,12 @@ function composerDeadline(changed) {
 function drawComposer(sb, v, head) {
   const poll = v.t === 'addPoll', heading = poll ? '發起投票' : '發起點餐';
   head(heading);
-  const scroll = el('fieldset', 'composer-scroll'), title = communityInput('text', poll ? '題目' : '標題', 60);
+  const scroll = el('fieldset', 'composer-scroll'), title = communityInput('area', poll ? '題目' : '標題', 60);
   scroll.setAttribute('aria-label', heading);
-  title.className = 'composer-title'; title.placeholder = poll ? '想問大家什麼？' : '這次想吃什麼？';
+  title.className = 'composer-title'; title.placeholder = poll ? '想問大家什麼？' : '這次想吃什麼？'; title.rows = 1;
+  /* 標題太長就自動換行長高，不要在一行裡被切掉；不能打換行，按 Enter 跳到下一格 */
+  const fitTitle = () => { if (/\n/.test(title.value)) title.value = title.value.replace(/\s*\n+\s*/g, ' '); title.style.height = 'auto'; title.style.height = title.scrollHeight + 'px' };
+  title.addEventListener('input', fitTitle); title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const next = scroll.querySelector('input:not([type=checkbox])'); if (next) next.focus() } }); setTimeout(fitTitle, 0);
   const desc = communityInput('area', poll ? '說明' : '給大家的備註', 600);
   desc.rows = 2; desc.placeholder = poll ? '補充題目的背景' : '給大家的點餐提醒'; desc.hidden = true;
   const more = textLink('加說明', () => {
@@ -897,7 +1013,7 @@ async function communitySubmit(action, extra, success, button, destination, onFa
   const result = await api(action, extra, null, onFailure, id => { createdId = id }); v.sending = false;
   if (view !== v) return result;
   if (result) {
-    const type = { addPoll: "poll", addOrder: "order", request: "swap" }[action];
+    const type = { addPoll: "poll", addOrder: "order" }[action];
     toast(success, createdId && type ? recordShareButton(type, createdId) : null);
     if (destination) { view = destination; drawSheet() } else close();
   } else if (button) { button.disabled = false; button.textContent = '再試一次' }
@@ -1102,7 +1218,7 @@ function drawCommunity(sb, v, head) {
   communityManagement(sb, x, false);
 }
 
-const FORM = { addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
 const retryableWrites = new Set(["addNote", "addEvent", "addWish", "post", "take", "accept", "decline"]);
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) {
@@ -1113,7 +1229,7 @@ async function send(action, extra, done) {
   }
   let uncertain = false;
   const ok = await api(action, extra, null, (_, unknown) => { uncertain = unknown });
-  const keep = current && (FORM[current.t] || (uncertain && retryableWrites.has(action)));
+  const keep = current && (FORM[current.t] || current.t === "swap" || (uncertain && retryableWrites.has(action)));
   if (view === current && (ok || !keep)) close();
   if (ok) toast(done);
 }
@@ -1130,7 +1246,7 @@ if (window.visualViewport) {
   viewport.addEventListener('scroll', fitSheet);
   fitSheet();
 }
-function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
+function open(v) { view = v; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
 function close() { view = null; sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render() }
 scrim.onclick = close; $("sx").onclick = close;
 try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
@@ -1177,18 +1293,24 @@ function buildShareCard(type, record) {
     title = shareText(record.title, '店內公告');
     detail = Array.from(shareText(record.body, '查看公告內容')).slice(0, 60).join('');
   } else {
-    title = shareText(record.from, '同事') + '想跟你換班';
+    const name = shareText(record.from, '同事');
     const shift = k => /^\d{4}-\d{2}-\d{2}\|(am|pm)$/.test(k) ? full(k) : '待確認的班';
-    detail = shift(record.a) + ' ⇄ ' + shift(record.b);
+    if (record.b) {
+      title = name + '想跟你換班';
+      detail = shift(record.a) + ' ⇄ ' + shift(record.b);
+    } else {
+      title = name + '想用 ' + shift(record.a) + '跟你換';
+      detail = Array.from(shareText(record.note)).slice(0, 30).join('');
+      actions.swap = '挑一班給他';
+    }
   }
+  const body = [{ type: 'text', text: title, weight: 'bold', size: 'lg', color: '#18212C', wrap: true }];
+  if (detail) body.push({ type: 'text', text: detail, size: 'sm', color: '#52606C', wrap: true });
   return {
     type: 'flex', altText: title + '・' + actions[type],
     contents: {
       type: 'bubble',
-      body: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'xl', spacing: 'md', contents: [
-        { type: 'text', text: title, weight: 'bold', size: 'lg', color: '#18212C', wrap: true },
-        { type: 'text', text: detail, size: 'sm', color: '#52606C', wrap: true }
-      ] },
+      body: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'xl', spacing: 'md', contents: body },
       footer: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'xl', paddingTop: '0px', contents: [
         { type: 'button', style: 'primary', height: 'sm', color: '#165FC3', action: { type: 'uri', label: actions[type], uri } }
       ] }
@@ -1220,6 +1342,10 @@ async function copyShareLink(uri, type) {
 let sharingRecord = false;
 async function shareRecord(type, record) {
   if (sharingRecord) return;
+  if (DEV && type === 'swap' && validSharedId(record.id) && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(location.origin)) {
+    const localLink = location.origin + location.pathname + '?open=swap&id=' + encodeURIComponent(record.id);
+    return copyShareLink(localLink, type);
+  }
   const message = buildShareCard(type, record);
   if (!message) { toast('這筆資料暫時無法分享'); return }
   sharingRecord = true;

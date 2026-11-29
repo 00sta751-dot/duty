@@ -5,6 +5,7 @@
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>農十六美家｜值班表</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='5' width='26' height='24' rx='6' fill='%23007aff'/%3E%3Cpath d='M8 12h16M11 3v6m10-6v6' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
 <meta name="description" content="看班表、換班、公告與活動，都在這裡。">
 <meta property="og:title" content="農十六美家｜值班表">
 <meta property="og:description" content="看班表、換班、公告與活動，都在這裡。">
@@ -230,6 +231,13 @@ body.editing .dc:active{background:var(--fill2)}
 .nm.ed{background:var(--accent-soft);color:var(--accent);cursor:pointer}
 .nm.ed.mine{background:var(--accent);color:var(--on-accent)}
 .nm.ed:active{opacity:.6}
+/* 待核准：LINE 暱稱常常很長（例「永慶農十六美家秘書-余佳馨」），名字與暱稱獨占一行，三顆按鈕排到下一行靠右，不再把暱稱擠成三行 */
+#pend .row,#adminPend .row{flex-wrap:wrap;row-gap:8px}
+#pend .row>.main,#adminPend .row>.main{flex:1 1 100%;min-width:0}
+#pend .row>.main span,#adminPend .row>.main span{overflow-wrap:anywhere}
+#pend .row>button:first-of-type,#adminPend .row>button:first-of-type{margin-left:auto}
+/* 320–359 寬的小手機：一格只有 40 多 px，名字和圖示要收小、不留邊，才不會擠到隔壁格 */
+@media (max-width:359px){ .nm{font-size:12px;gap:1px;padding:0 2px;letter-spacing:-.02em} .nm .ic{width:9px;height:9px} .dc{padding-left:0;padding-right:0} body.editing .dc{border-radius:8px} }
 @media (min-width:960px){ #p-roster #editBar{grid-column:2;border-radius:14px} .nm.ed{padding:1px 6px;border-radius:6px;margin-left:-6px} }
 .key{display:none;margin:-2px 4px 0;font-size:13px;color:var(--label2)}
 @media (min-width:960px){ .nm .sn{display:none} .nm.wait{color:var(--orange)!important} }
@@ -272,6 +280,7 @@ body.editing .dc:active{background:var(--fill2)}
 .tabs button{flex:1;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;font-weight:500;color:var(--label2);position:relative;transition:color .15s}
 .tabs button .ic{width:26px;height:26px}
 .tabs button.on{color:var(--accent)}
+.tabs button i::before{content:attr(data-count)}
 .tabs button i{position:absolute;top:6px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:12px;font-weight:600;font-style:normal;line-height:18px;text-align:center}
 
 /* 底部面板 */
@@ -301,6 +310,7 @@ body.editing .dc:active{background:var(--fill2)}
 .gate p{margin:0;font-size:16px;color:var(--label2);max-width:320px;line-height:1.5}
 .gate .group{width:100%;max-width:380px;text-align:left;margin-top:12px;flex:none}
 .gate .btns{width:100%;max-width:380px;margin-top:12px}
+.toast{width:max-content;max-width:calc(100vw - 32px);text-align:center;}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);transform:translate(-50%,16px);background:rgba(40,40,42,.94);color:#fff;padding:12px 20px;border-radius:22px;font-size:15px;font-weight:500;opacity:0;pointer-events:none;transition:opacity .25s ease,transform .35s var(--ease);z-index:60;max-width:86vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .share-action{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;min-height:44px;max-width:100%;min-width:0;padding:4px;color:color-mix(in srgb,var(--accent) 78%,var(--label));font-size:15px;font-weight:600}
@@ -393,7 +403,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .cnews{display:flex;gap:8px;padding:0 4px}
 .cnews:empty{display:none}
 .cnew{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px 0 10px;border-radius:18px;background:var(--accent-soft);color:var(--accent);font-size:15px;font-weight:600}
-.cnew i{font-style:normal;font-size:20px;font-weight:400;line-height:1;margin-top:-2px}
+.cnew::before{content:"+";font-style:normal;font-size:20px;font-weight:400;line-height:1;margin-top:-2px}
 .cnew:active{opacity:.6}
 .cstack{display:flex;flex-direction:column;gap:12px}
 .cstack .empty{background:var(--card);border-radius:20px}
@@ -471,6 +481,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .composer-intro{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
 .composer-scroll input,.composer-scroll textarea{min-width:0;max-width:100%;border:0;background:transparent;color:var(--label);font:inherit;caret-color:var(--accent)}
 .composer-scroll input::placeholder,.composer-scroll textarea::placeholder{color:var(--label2);opacity:1}
+.composer-scroll textarea.composer-title{resize:none;overflow:hidden;display:block;background:none;border:0;font-family:inherit;color:var(--label)}
 .composer-scroll .composer-title{width:100%;padding:4px;font-size:clamp(23px,5.8vw,30px);font-weight:700;line-height:1.25;letter-spacing:-.02em}
 .composer-intro textarea{width:100%;padding:8px 4px;resize:vertical}
 .composer-scroll .olink{align-self:flex-start}
@@ -537,6 +548,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 /* 長名稱可在原處讀完，數量、關閉鍵和面板底部動作保留自己的空間。 */
 .main b,.ccard-state.done{white-space:normal;overflow-wrap:anywhere}
 .pair span{white-space:normal}
+.swap-note{overflow-wrap:anywhere;white-space:normal}
 .pair b,.note .nh b,.gate h2,.gate p,.shead,.popt-names,.shiftrow .who,.osum span{overflow-wrap:anywhere}
 .shead>div{min-width:0;max-height:clamp(54px,calc(var(--visible-height,100vh) * .23),180px);overflow-y:auto}
 .sheet{max-height:calc(var(--visible-height,100vh) - 8px)}
@@ -545,7 +557,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .community-sheet .osum b,.community-sheet .olink:not(.red),.ccard-state.go,.ccard.todo .ccard-kind,.cnew{color:color-mix(in srgb,var(--accent) 80%,var(--label))}
 .community-sheet .btn:not(.red,.gray,:disabled){background-color:color-mix(in srgb,var(--accent) 82%,black)}
 .ccard-time{color:color-mix(in srgb,var(--orange) 78%,var(--label))}
-.sbody.dock-body{padding:0;gap:0;overflow:hidden}
+.sbody.dock-body{padding:0;gap:0;overflow:hidden;overflow:clip}
 .dock-body>.composer-scroll,.dock-body>.order-scroll{display:flex;flex-flow:column nowrap;flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;gap:16px;padding:4px 16px 16px}
 .dock-body>.order-scroll>*{flex:none;min-width:0}
 .dock-body>.obar{position:static;flex:none;width:100%;margin:0;padding:8px 16px}
@@ -560,8 +572,8 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
   .dc .nms,.dc .nm{max-width:100%;min-width:0}
   .dc .nm{padding-inline:2px;gap:1px}
   .dc .nm .sn{min-width:0}
-  #log .row:has(.pair){flex-wrap:wrap}
-  #log .row:has(.pair) .main{flex-basis:100%}
+  #log .row:has(.pair),#log .swap-history{flex-wrap:wrap}
+  #log .row:has(.pair) .main,#log .swap-history .main{flex-basis:100%}
 }
 @media(min-width:960px){
   .dc .nm .fn{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -614,6 +626,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
   <!-- 管理 -->
   <div class="page" id="p-admin" hidden>
     <div class="head"><div><h1>管理</h1></div></div>
+    <section class="sec" id="adminPendSec" hidden><h2>等你核准</h2><div id="adminPend" class="group"></div></section>
     <section class="sec"><div id="adminLog" class="group"></div><p class="foot">誰登入、誰選了名字、誰申請換班、誰發公告，都會記下來。</p></section>
   </div>
 </div>
@@ -627,6 +640,6 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=32"></script>
-<script src="app.js?v=32"></script>
+<script src="config.js?v=33"></script>
+<script src="app.js?v=33"></script>
 </body></html>
