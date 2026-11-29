@@ -126,7 +126,7 @@ button.row:active{background:var(--fill)}
 .dc .t{height:12px;font-size:11px;line-height:12px;font-weight:500;color:var(--accent)}
 .dc .t.wait{color:var(--orange)}
 .dc .dot{position:absolute;top:5px;right:calc(50% - 22px);width:6px;height:6px;border-radius:3px;background:var(--red);box-shadow:0 0 0 2px var(--card)}
-.dayh{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px;font-size:15px;color:var(--label2)}
+.dayh{display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:15px;color:var(--label2)}
 .dayh b{font-size:17px;font-weight:600;color:var(--label)}
 .shiftrow .who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .shiftrow .who b{font-size:17px;font-weight:500}
@@ -210,6 +210,16 @@ button.grow:active,.gc:active{background:var(--fill)}
 .dc.evd .n{background:rgba(255,59,48,.15)!important;color:var(--red)!important;font-weight:700!important;box-shadow:none!important}
 .dc.evd.today .n{background:var(--red)!important;color:#fff!important;box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--red)!important}
 /* 修改班表 */
+.seg.big{padding:3px;border-radius:14px}
+.seg.big button{height:64px;border-radius:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.seg.big .sl{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--label2);font-weight:500}
+.seg.big .sl .ic{width:15px;height:15px}
+.seg.big b{font-size:18px;font-weight:600}
+.row.cur .main b{color:var(--accent);font-weight:600}
+.status.ok{font-size:18px;font-weight:700}
+body.editing .dc{background:var(--accent-soft);border-radius:12px}
+body.editing .dc:active{background:var(--fill2)}
+@media (max-width:959.98px){ body.editing .days{gap:3px} }
 .ebar{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:16px;padding:10px 12px 10px 16px}
 .ebar.on{background:var(--accent);color:var(--on-accent)}
 .ebar.on .main span{color:rgba(255,255,255,.85)}
@@ -358,7 +368,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
       <div id="editBar" class="ebar" hidden></div>
       <div id="calView" class="sec">
         <div class="group cal"><div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div><div class="days" id="days"></div></div>
-        <p class="key">太陽早班、月亮晚班，紅色日期那天有活動。點任何一天可以換班。</p>
+        <p class="key">太陽早班、月亮晚班，紅色日期那天有活動。點任何一天，下面會列出那天是誰、可以換班；再點一次收起來。</p>
         <div class="dayh" id="dayh"></div>
         <div class="group" id="dayd"></div>
       </div>
@@ -395,6 +405,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="config.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body></html>
