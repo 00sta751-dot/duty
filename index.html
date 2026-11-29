@@ -55,6 +55,9 @@ svg{display:block}
 .head h1{margin:0;font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.022em}
 .head p{margin:6px 0 0;font-size:15px;color:var(--label2)}
 .mon{display:flex;gap:8px}
+#p-roster .head,.mon{flex-wrap:wrap}
+.mon{max-width:100%}
+.mon button{white-space:nowrap}
 .mon button{height:34px;padding:0 14px;border-radius:17px;background:var(--fill);font-size:15px;font-weight:500}
 .mon button.on{background:var(--label);color:var(--bg)}
 
@@ -277,8 +280,9 @@ body.editing .dc:active{background:var(--fill2)}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;max-width:520px;margin:0 auto;display:flex;flex-direction:column;background:var(--bg);border-radius:28px 28px 0 0;transform:translateY(105%);transition:transform .42s var(--ease);padding-bottom:env(safe-area-inset-bottom,0px);box-shadow:0 -8px 40px rgba(0,0,0,.18)}
 .sheet.on{transform:translateY(0)}
 .sheet.drag{transition:none}
-.grab{flex:none;padding:8px 20px 12px;touch-action:none;cursor:grab}
-.grab::before{content:"";display:block;width:36px;height:5px;border-radius:3px;background:var(--label3);margin:0 auto 14px}
+.grab{flex:none;padding:0 20px 12px;cursor:grab}
+.sheet-handle{display:grid;place-items:start center;padding:8px 0 14px;touch-action:none}
+.sheet-handle::before{content:"";width:36px;height:5px;border-radius:3px;background:var(--label3)}
 .shead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .shead h3{margin:0;font-size:22px;line-height:1.2;font-weight:700;letter-spacing:-.015em}
 .shead p{margin:4px 0 0;font-size:15px;line-height:1.4;color:var(--label2)}
@@ -354,7 +358,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
   .sheet{left:50%;right:auto;bottom:auto;top:50%;width:460px;max-width:none;margin:0;border-radius:20px;padding-bottom:0;transform:translate(-50%,-46%) scale(.98);opacity:0;pointer-events:none;transition:transform .28s var(--ease),opacity .2s ease;box-shadow:0 24px 80px rgba(0,0,0,.28)}
   .sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto}
   .grab{cursor:default;padding:20px 20px 12px}
-  .grab::before{display:none}
+  .sheet-handle{display:none}
   .sbody{max-height:min(560px,70vh);padding-bottom:20px}
   .btn{height:44px;line-height:44px;border-radius:12px;font-size:15px}
   .act{height:28px;border-radius:8px;font-size:13px;padding:0 10px}
@@ -392,7 +396,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .ccard-kind svg{width:15px;height:15px}
 .ccard.todo .ccard-kind{color:var(--accent)}
 .ccard-time{font-size:13px;color:var(--orange);font-variant-numeric:tabular-nums}
-.ccard.ended .ccard-time{color:var(--label3)}
+.ccard.ended .ccard-time{color:var(--label2)}
 .ccard-title{font-size:20px;line-height:1.25;font-weight:700;letter-spacing:-.012em;overflow-wrap:anywhere}
 .ccard.ended .ccard-title{color:var(--label2);font-weight:600}
 .ccard-foot{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-top:6px}
@@ -431,7 +435,7 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .ostep:not(.on){width:36px;justify-content:center}
 .ostep:not(.on) .ostep-b{width:36px}
 .onote{display:block;width:100%;height:50px;padding:0 16px;background:none;border:0;font:inherit;font-size:16px;color:var(--label);outline:0}
-.onote::placeholder{color:var(--label3)}
+.onote::placeholder{color:var(--label2);opacity:1}
 .obar{position:sticky;bottom:-20px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-4px -16px -8px;padding:10px 16px 12px 20px;background:var(--bar);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border-top:.5px solid var(--sep)}
 .obar>b{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
 .obar.idle>b{color:var(--label2);font-weight:500}
@@ -448,19 +452,40 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .operson>div:first-child{min-width:0}
 .operson b{font-size:16px;font-weight:600}
 .operson p{margin:2px 0 0;font-size:14px;line-height:1.4;color:var(--label2);overflow-wrap:anywhere}
-.operson-r{flex:none;display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
-.opaid{height:30px;min-width:52px;padding:0 10px;border-radius:15px;background:var(--fill);color:var(--label2);font-size:13px;font-weight:600}
-.opaid.on{background:rgba(36,138,61,.14);color:var(--green)}
-.opaid-t{font-size:13px;font-weight:600;color:var(--green)}
 .olinks{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 20px;padding:4px 0}
 .olink{min-height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--accent)}
 .olink.red{color:var(--red)}
 .community-status{flex:none;font-size:13px;color:var(--label2)}
-.community-fields{display:flex;flex-direction:column;gap:12px;min-width:0}
-.community-option-edit{display:flex;gap:8px;align-items:center}
-.community-option-edit input{min-width:0;flex:1;font:inherit;background:var(--card);color:var(--label);border:0;border-radius:12px;padding:12px;min-height:44px}
-.community-option-edit .btn,.community-item-edit .btn{width:auto;flex:none;padding:8px 12px;min-height:44px}
-.community-item-edit{display:grid;grid-template-columns:minmax(0,1fr) 88px auto;gap:8px;align-items:end}
+/* 發起表單：標題直接輸入、選項與菜單共用逐列編輯。 */
+.composer-scroll{display:flex;flex-direction:column;gap:16px;min-inline-size:0;border:0;margin:0}
+.composer-scroll>*{flex:none;min-width:0}
+.composer-scroll h4{margin:0;padding-inline:4px;font-size:15px;font-weight:600;color:var(--label2)}
+.composer-intro{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
+.composer-scroll input,.composer-scroll textarea{min-width:0;max-width:100%;border:0;background:transparent;color:var(--label);font:inherit;caret-color:var(--accent)}
+.composer-scroll input::placeholder,.composer-scroll textarea::placeholder{color:var(--label2);opacity:1}
+.composer-scroll .composer-title{width:100%;padding:4px;font-size:clamp(23px,5.8vw,30px);font-weight:700;line-height:1.25;letter-spacing:-.02em}
+.composer-intro textarea{width:100%;padding:8px 4px;resize:vertical}
+.composer-scroll .olink{align-self:flex-start}
+.composer-line{min-height:48px;gap:0;padding:0 14px}
+.composer-line input{flex:1;width:100%;height:48px;padding:0 2px}
+.composer-remove{display:grid;place-items:center;flex:none;width:44px;min-height:44px;margin-left:-10px;font-size:18px;font-weight:600;color:var(--on-accent);background:radial-gradient(circle at center,var(--red) 0 9px,transparent 10px)}
+.composer-switch{min-height:50px;justify-content:space-between}
+.composer-switch i{position:relative;flex:none;width:46px;height:28px;border-radius:14px;background:var(--fill2)}
+.composer-switch i::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:white;box-shadow:0 1px 2px #0003;transition:transform .15s var(--ease)}
+.composer-switch[aria-checked=true] i{background:var(--green)}
+.composer-switch[aria-checked=true] i::after{transform:translateX(18px)}
+.composer-privacy{padding:0 16px 12px}
+.composer-scroll .seg button{height:44px}
+.composer-choices{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
+.composer-choices button{min-height:44px;padding:0 10px;white-space:nowrap;font-size:14px;font-weight:500;border-radius:12px;background:var(--fill)}
+.composer-choices button.on{color:var(--label);background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px var(--accent);font-weight:600}
+.composer-title:focus,.composer-title:focus-visible{outline:none}
+.composer-scroll .composer-date{align-self:stretch;width:100%;min-height:44px;padding:8px 12px;border-radius:12px;background:var(--card);text-align:left}
+.composer-history .row{overflow-wrap:anywhere}
+.composer-bar .foot{min-width:0;padding:0}
+.community-sheet .composer-bar .obar-btn{flex:none;min-width:100px;width:auto;min-height:44px;padding:8px 16px;white-space:nowrap}
+.community-sheet .composer-bar .obar-btn:disabled{opacity:1;color:var(--label2)}
+@media (prefers-reduced-motion:reduce){.composer-switch i::after{transition:none}}
 .community-sheet .field{min-width:0}
 .community-sheet .btn,.community-sheet .check{min-height:44px}
 .community-sheet .btn:disabled,.community-stepper button:disabled{opacity:.4;cursor:default}
@@ -492,7 +517,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .community-person+.community-person{border-top:.5px solid var(--sep)}
 .community-person p{font-size:15px;line-height:1.5;margin:4px 0 0;white-space:pre-wrap}
 .community-note{color:var(--label2)}
-.community-money{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px;font-variant-numeric:tabular-nums}
 .community-sheet button:active{opacity:.65}
 .community-sheet button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (min-width:960px){
@@ -501,7 +525,40 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
   .community-actions{max-width:440px}
   .community-sheet .sbody{padding:8px 24px 24px}
   .community-person{grid-template-columns:minmax(0,1fr) minmax(180px,auto);gap:24px}
-  .community-money{justify-content:flex-end}
+}
+/* 長名稱可在原處讀完，數量、關閉鍵和面板底部動作保留自己的空間。 */
+.main b,.ccard-state.done{white-space:normal;overflow-wrap:anywhere}
+.pair span{white-space:normal}
+.pair b,.note .nh b,.gate h2,.gate p,.shead,.popt-names,.shiftrow .who,.osum span{overflow-wrap:anywhere}
+.shead>div{min-width:0;max-height:clamp(54px,calc(var(--visible-height,100vh) * .23),180px);overflow-y:auto}
+.sheet{max-height:calc(var(--visible-height,100vh) - 8px)}
+.sbody{min-height:0;flex:0 1 auto}
+#p-community,.community-sheet{--label2:color-mix(in srgb,var(--label) 67%,var(--card))}
+.community-sheet .osum b,.community-sheet .olink:not(.red),.ccard-state.go,.ccard.todo .ccard-kind,.cnew{color:color-mix(in srgb,var(--accent) 80%,var(--label))}
+.community-sheet .btn:not(.red,.gray,:disabled){background-color:color-mix(in srgb,var(--accent) 82%,black)}
+.ccard-time{color:color-mix(in srgb,var(--orange) 78%,var(--label))}
+.sbody.dock-body{padding:0;gap:0;overflow:hidden}
+.dock-body>.composer-scroll,.dock-body>.order-scroll{display:flex;flex-flow:column nowrap;flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;gap:16px;padding:4px 16px 16px}
+.dock-body>.order-scroll>*{flex:none;min-width:0}
+.dock-body>.obar{position:static;flex:none;width:100%;margin:0;padding:8px 16px}
+.dock-body>.obar .btn{flex:none;width:auto;white-space:nowrap;min-height:44px}
+.osum>span{max-width:100%}
+.osum>span>b{flex:none}
+.ostep-b,.community-stepper button{text-align:center}
+.gate h2,.gate p{max-width:100%}
+body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
+@media(max-width:959.98px){
+  .sheet{bottom:var(--covered-bottom,0px)}
+  .dc .nms,.dc .nm{max-width:100%;min-width:0}
+  .dc .nm{padding-inline:2px;gap:1px}
+  .dc .nm .sn{min-width:0}
+  #log .row:has(.pair){flex-wrap:wrap}
+  #log .row:has(.pair) .main{flex-basis:100%}
+}
+@media(min-width:960px){
+  .dc .nm .fn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .dock-body>.composer-scroll,.dock-body>.order-scroll{padding:8px 24px 20px}
+  .dock-body>.obar{padding-inline:24px}
 }
 </style></head><body>
 <div class="app">
@@ -556,12 +613,12 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <nav class="tabs"><div id="tabs"></div></nav>
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true">
-  <div class="grab" id="grab"><div class="shead"><div><h3 id="st"></h3><p id="ss"></p></div><button class="x" id="sx" type="button" aria-label="關閉"><svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>
+  <div class="grab" id="grab"><div class="sheet-handle" aria-hidden="true"></div><div class="shead"><div><h3 id="st"></h3><p id="ss"></p></div><button class="x" id="sx" type="button" aria-label="關閉"><svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>
   <div class="sbody" id="sb"></div>
 </div>
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=30"></script>
-<script src="app.js?v=30"></script>
+<script src="config.js?v=31"></script>
+<script src="app.js?v=31"></script>
 </body></html>

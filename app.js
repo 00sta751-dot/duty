@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 30;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 31;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -13,6 +13,8 @@ async function checkVersion() {
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
 let S = null, me = "", ym = "", view = null, filter = "all", busy = false, skew = 0;
+let confirmedState = null, requestTail = Promise.resolve(), requestCount = 0;
+const pendingQuick = new Set(), quickIssues = new Map();
 const $ = id => document.getElementById(id);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; if (t === "button") e.type = "button"; return e };
 const key = (d, s) => ym + "-" + String(d).padStart(2, "0") + "|" + s;
@@ -53,17 +55,27 @@ async function creds() {
   return { idToken: liff.getIDToken() };
 }
 function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUri: location.href.split("#")[0] }) }
-async function api(action, extra) {
-  while (busy) await new Promise(r => setTimeout(r, 150));   // 背景更新中就排隊等，不把使用者的點擊丟掉
-  busy = true; document.body.classList.add("busy");
+function api(action, extra, edit, onFailure) {
+  // 從排進來算到回讀結束；前一筆與下一筆之間也不能換版。
+  requestCount++; busy = true; document.body.classList.add("busy");
+  const result = requestTail.then(() => edit && !pendingQuick.has(edit) ? false : request(action, extra, edit, onFailure)).finally(() => {
+    if (--requestCount === 0) { busy = false; document.body.classList.remove("busy") }
+  });
+  requestTail = result.catch(() => {});
+  return result;
+}
+async function request(action, extra, edit, onFailure) {
+  let tmo;
   try {
     const c = await creds();
-    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null, tmo = ctl ? setTimeout(() => ctl.abort(), 45000) : 0;   // 45 秒沒回應就放棄，不然整頁會一直卡住
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    tmo = ctl ? setTimeout(() => ctl.abort(), 45000) : 0;
     const res = await fetch(CFG.api, { signal: ctl ? ctl.signal : undefined, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, tokens: wishTokens() }, c, extra || {})) });
-    const j = await res.json(); clearTimeout(tmo);
+    const j = await res.json();
     if (j.session) sess.set(j.session);
     if (j.error === "LOGIN") {
-      if (c.session) { sess.set(""); busy = false; return await api(action, extra) }          // 通行證過期：改用 LINE 憑證再試一次
+      if (c.session) { sess.set(""); return await request(action, extra, edit, onFailure) }
+      if (edit) { pendingQuick.delete(edit); projectQuick(); render() }
       const tried = ss.get("dutyRelogin");
       if (DEV) { gate("登入失敗", "測試身分無效"); return false }
       await liffReady;
@@ -71,10 +83,22 @@ async function api(action, extra) {
       ss.set("dutyRelogin", "1"); relogin(); return false }
     ss.remove("dutyRelogin");
     if (j.need && action !== "state" && action !== "claim") { apply(j); return false }          // 身分被解除或還沒核准：這次動作沒有成功，不能當成功
-    if (j.error) { if (!S && action === "state") { gate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false } toast(j.error); busy = false; if (action !== "state") await api("state"); return false }
+    if (j.error) {
+      if (onFailure) onFailure(j.error, j.error === '系統忙線，請再試一次');
+      if (edit) return await reconcileQuick(edit, j.error, false);
+      if (!S && action === "state") { gate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false }
+      toast(j.error); if (action !== "state") await request("state"); return false;
+    }
+    if (edit) { pendingQuick.delete(edit); quickIssues.delete(edit.key) }
     apply(j); if (action === "state") document.body.classList.remove("stale"); return true;
-  } catch (e) { if (S) toast(e && e.name === "AbortError" ? "等太久沒有回應。請先重新整理，確認剛剛那一步有沒有成功" : "連線失敗，請再試一次"); else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）"); return false }
-  finally { busy = false; document.body.classList.remove("busy") }
+  } catch (e) {
+    const timedOut = e && e.name === "AbortError";
+    if (onFailure) onFailure(timedOut ? '等太久沒有回應' : '連線失敗', true);
+    if (edit) return await reconcileQuick(edit, timedOut ? "等太久沒有回應" : "連線失敗", true);
+    if (S) toast(timedOut ? "等太久沒有回應。請先重新整理，確認剛剛那一步有沒有成功" : "連線失敗，請再試一次");
+    else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）");
+    return false;
+  } finally { clearTimeout(tmo) }
 }
 /* ---------- 小工具 ---------- */
 const NS = "http://www.w3.org/2000/svg";
@@ -104,14 +128,17 @@ function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent
 function publicCache(j) { return { me: j.me, roster: j.roster, reqs: j.reqs || [], covers: j.covers || [], notes: j.notes || [], events: j.events || [], now: j.now, admin: false, editor: false, myWishes: [] } }
 function wipePrivate() { ["wishList", "myWish", "pend", "adminLog", "sb", "communityList", "communityPast", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function apply(j) {
+  if (j.need || (me && j.me !== me)) { confirmedState = null; pendingQuick.clear(); quickIssues.clear() }
   if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } S = null; view = null; wipePrivate() }
   if (j.need === "claim") {
-    const rows = j.names.map(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); r.append(m, chev()); r.onclick = () => { const y = el("button", "btn", "對，我是" + n), x = el("button", "btn gray", "重選"); y.onclick = () => api("claim", { name: n }); x.onclick = () => apply(j);
+    const rows = j.names.map(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); r.append(m, chev()); r.onclick = () => { const y = el("button", "btn", n.length <= 3 ? "對，我是" + n : "確認名字"), x = el("button", "btn gray", "重選"); y.onclick = () => api("claim", { name: n }); x.onclick = () => apply(j);
         const w = el("div", "btns"); w.append(x, y); gate("你是「" + n + "」？", "選了之後要改，得找澤君處理。", [w]) }; return r });
     gate("你是哪一位？", j.names.length ? "第一次使用，請選自己的名字。選完要等核准才能看班表。" : "班表上的名字都有人選了，請找澤君處理。", rows.length ? rows : null); return;
   }
   if (j.need === "wait") { gate("等待核准", "你選的是「" + j.name + "」。澤君核准後，重新打開這個連結就能使用。"); return }
-  S = j; me = j.me; skew = j.now - Date.now(); $("gate").hidden = true;
+  confirmedState = j; me = j.me; projectQuick();
+  quickIssues.forEach(issue => { issue.uncertain = false });
+  skew = j.now - Date.now(); $("gate").hidden = true;
   try { localStorage.setItem("dutyState", JSON.stringify(publicCache(j))) } catch (e) { }
   const months = Array.from(new Set(Object.keys(S.roster).map(k => k.slice(0, 7)))).sort();
   if (!months.includes(ym)) { const cur = todayStr().slice(0, 7); ym = months.includes(cur) ? cur : (months.find(m => m > cur) || months[months.length - 1] || cur); selDay = "" }
@@ -267,9 +294,33 @@ function render() {
 }
 
 function drawSheet() {
-  const sb = $("sb"); sb.replaceChildren(); const v = view, R = roster(), head = (t, s) => { $("st").textContent = t; $("ss").textContent = s || "" };
+  const sb = $("sb"), v = view, R = roster(), head = (t, s) => { $("st").textContent = t; $("ss").textContent = s || "" };
+  const active = document.activeElement;
+  const saved = v.scrollNode && { top: v.scrollNode.scrollTop };
+  if (saved && active && sb.contains(active)) {
+    saved.label = active.getAttribute('aria-label');
+    saved.submit = active.classList.contains('queue-submit');
+    if (active.classList.contains('onote')) saved.selection = [active.selectionStart, active.selectionEnd];
+  }
+  if (v.composing && v.t === 'order' && S.orders.some(order => order.id === v.id && !order.closed)) return;
+  sb.replaceChildren();
   sheet.classList.toggle("community-sheet", communityViews.includes(v.t));
-  if (communityViews.includes(v.t)) { drawCommunity(sb, v, head); return }
+  sb.classList.toggle("dock-body", ['addPoll', 'addOrder', 'order'].includes(v.t));
+  if (communityViews.includes(v.t)) {
+    drawCommunity(sb, v, head);
+    if (saved && v.scrollNode) {
+      if (saved.label || saved.submit) {
+        const target = Array.from(sb.querySelectorAll('[aria-label],.queue-submit')).find(n =>
+          saved.label ? n.getAttribute('aria-label') === saved.label : n.classList.contains('queue-submit'));
+        if (target && !target.disabled) {
+          target.focus({ preventScroll: true });
+          if (saved.selection) target.setSelectionRange(...saved.selection);
+        }
+      }
+      v.scrollNode.scrollTop = saved.top;
+    }
+    return;
+  }
   if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : "點名字旁邊的按鈕就能換班"); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
   } else if (v.t === "editday") { const k = dkey(v.ds, v.s), cur = R[k] || "", sameDay = R[other(k)]; head(mdw(v.ds), "先選早班或晚班，再點要換成誰。點了就直接改好");
     const seg = el("div", "seg big"); [["am", "早班"], ["pm", "晚班"]].forEach(([x, n]) => { const b = el("button", v.s === x ? "on" : ""), top = el("span", "sl"); top.append(shiftIcon(x), el("span", null, n)); b.append(top, el("b", null, R[dkey(v.ds, x)] || "沒排人")); b.onclick = () => { v.s = x; drawSheet() }; seg.append(b) }); sb.append(seg);
@@ -321,7 +372,7 @@ function drawSheet() {
   } else if (v.t === "reply") { head("回覆願望", "只有許願的那個人看得到你的回覆" + (v.w.by === "不具名" ? "。他不具名，你還是不會知道是誰" : "（" + v.w.by + "）"));
     const q = el("div", "group"), n = el("div", "note"); n.append(el("small", null, v.w.by + "・" + v.w.at), el("p", null, v.w.text)); q.append(n);
     const tx = input("area", "例：這個可以，下個月開始；或：預算不夠，先記下來", 500); tx.rows = 4; tx.value = v.w.reply || "";
-    const b = el("button", "btn", "送出回覆"); b.onclick = () => { if (!tx.value.trim() && !v.w.reply) { $("ss").textContent = "請先寫回覆"; return } send("replyWish", { id: v.w.id, reply: tx.value }, tx.value.trim() ? "已回覆" : "已收回回覆") };
+    const b = el("button", "btn", "送出回覆"); b.onclick = () => { if (!tx.value.trim() && !v.w.reply) { $("ss").textContent = "請先寫回覆"; return } send("replyWish", { id: v.w.id, reply: tx.value }, tx.value.trim() ? "已回覆" : "回覆已撤回") };
     sb.append(q, field("你的回覆", tx), b);
   } else if (v.t === "members") { const ms = S.members || [], names = Array.from(new Set((S.names || []).concat(ms.filter(m => m.status !== "已退回").map(m => m.name)))); head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
     const g = el("div", "group");
@@ -347,8 +398,11 @@ function drawSheet() {
   } else if (v.t === "log") { head("操作紀錄", "最新的在最上面，只有你看得到");
     const g = el("div", "group"); sb.append(g);
     if (!v.rows) { g.append(el("div", "empty", "讀取中")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
-    else if (!v.rows.length) g.append(el("div", "empty", "還沒有紀錄"));
-    else v.rows.forEach(r => g.append(row("", [main(r[1] + "　" + r[3], r[0])])));
+    else {
+      const rows = v.rows.filter(r => r[2] !== 'payOrder');
+      if (!rows.length) g.append(el("div", "empty", "還沒有紀錄"));
+      rows.forEach(r => g.append(row("", [main(r[1] + "　" + r[3], r[0])])));
+    }
   } else if (v.t === "del") { const un = v.kind === "unbind"; head(un ? "確定解除？" : "確定刪除？", "「" + v.name + "」" + (v.word || "刪掉後就看不到了"));
     const b = el("button", "btn red", un ? "解除綁定" : "刪除"); b.onclick = () => send(v.kind, un ? { sub: v.sub } : { id: v.id }, un ? "已解除" : "已刪除"); sb.append(b);
   }
@@ -372,8 +426,8 @@ function renderCommunity() {
     const top = el('div', 'ccard-top'); top.append(kind, el('span', 'ccard-time', x.closed ? '已截止' : x.until ? communityTime(x) : ''));
     const myLine = poll ? null : x.lines.find(l => l.name === me);
     const mine = poll ? (x.myChoices && x.myChoices.length ? '你投了 ' + x.myChoices.map(i => x.options[i] ? x.options[i].label : '').filter(Boolean).join('、') : '你投過了')
-      : myLine ? '你點了 ' + x.items.map((it, i) => myLine.quantities[i] ? it.name + (myLine.quantities[i] > 1 ? ' ×' + myLine.quantities[i] : '') : '').filter(Boolean).join('、') : '';
-    const foot = el('div', 'ccard-foot'); foot.append(el('span', 'ccard-meta', poll ? x.voters + ' 人已投' : x.count + ' 份' + (x.total ? '・' + x.total + ' 元' : '')));
+      : myLine ? '你點了 ' + myLine.quantities.reduce((n, q) => n + q, 0) + ' 份' : '';
+    const foot = el('div', 'ccard-foot'); foot.append(el('span', 'ccard-meta', poll ? x.voters + ' 人已投' : x.count + ' 份'));
     foot.append(x.closed ? el('span', 'ccard-state', '看結果') : done ? el('span', 'ccard-state done', mine) : el('span', 'ccard-state go', poll ? '去投票' : '去點餐'));
     card.append(top, el('b', 'ccard-title', x.title), foot); card.onclick = () => open({ t, id: x.id }); return card;
   };
@@ -388,24 +442,223 @@ function renderCommunity() {
 function communityInput(type, label, max, value) {
   const node = input(type, '', max); if (value != null) node.value = value; node.setAttribute('aria-label', label); return node;
 }
-function communityCheck(label, checked) { const node = input('checkbox'), wrap = el('label', 'check'); node.checked = checked; wrap.append(node, el('span', null, label)); return { node, wrap } }
 function communityError(message) { $('ss').textContent = message; toast(message) }
-function communityDeadline(node) {
-  if (!node.value) return '';
-  const t = new Date(node.value).getTime();
-  if (!Number.isFinite(t) || t <= now()) { communityError('截止時間請選未來的時間'); return null } return t;
-}
 function parseMenu(text) {
-  return text.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => {
-    const m = s.match(/^(.+?)(\d+)$/), priced = m && m[1].trim() && !/[.＋+−-]$/.test(m[1].trim());
-    return { name: priced ? m[1].trim() : s, price: priced ? Number(m[2]) : null };
-  });
+  return text.split(/\r\n?|\n/).map(line => line.trim().replace(
+    /(?:\s*(?:NT\s*\$|[$＄])?\s*[\d０-９][\d０-９,，]*(?:[.．][\d０-９]+)?\s*元?|\s*元)$/i, ''
+  ).trim()).filter(Boolean);
 }
-async function communitySubmit(action, extra, success, button, destination) {
+
+function composerList(poll, changed) {
+  const group = el('div', 'group'), rows = [], limit = poll ? 12 : 30, noun = poll ? '選項' : '品項';
+  const values = () => rows.map(r => r.node.value.trim()).filter(Boolean);
+  function sync() {
+    if (rows.length < limit && rows[rows.length - 1].node.value.trim()) append('');
+    const count = values().length;
+    rows.forEach(({ node, remove }, i) => {
+      const label = noun + ' ' + (i + 1);
+      node.setAttribute('aria-label', label);
+      node.placeholder = poll ? label : i === 0 ? '輸入菜名，或貼上多行菜單' : '下一道菜名';
+      remove.hidden = count <= 2 || !node.value.trim(); remove.setAttribute('aria-label', '移除' + label);
+    });
+    changed();
+  }
+  function append(value) {
+    const row = el('div', 'row composer-line'), node = communityInput('text', noun, 80, value);
+    const remove = el('button', 'composer-remove', '−'), entry = { row, node, remove };
+    rows.push(entry); row.append(remove, node); group.append(row);
+    node.enterKeyHint = 'next';
+    node.oninput = sync;
+    node.onkeydown = event => {
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault(); sync();
+      const next = rows[rows.indexOf(entry) + 1];
+      if (next) next.node.focus();
+    };
+    remove.onclick = () => {
+      const i = rows.indexOf(entry);
+      rows.splice(i, 1); group.replaceChildren(...rows.map(r => r.row)); sync();
+      rows[Math.min(i, rows.length - 1)].node.focus();
+    };
+    if (!poll) node.onpaste = event => {
+      const text = event.clipboardData && event.clipboardData.getData('text/plain');
+      if (!text) return;
+      const start = node.selectionStart == null ? 0 : node.selectionStart;
+      const end = node.selectionEnd == null ? node.value.length : node.selectionEnd;
+      event.preventDefault();
+      const index = rows.indexOf(entry), pasted = parseMenu(node.value.slice(0, start) + text + node.value.slice(end));
+      if (!pasted.length) return;
+      const before = rows.slice(0, index).map(r => r.node.value).filter(s => s.trim());
+      const after = rows.slice(index + 1).map(r => r.node.value).filter(s => s.trim());
+      const names = [...before, ...pasted, ...after];
+      if (names.length > limit) { toast('最多 30 道菜，請分段或減少品項'); return }
+      if (pasted.some(s => s.length > 80)) { toast('每道菜名最多 80 個字'); return }
+      replace(names); rows[before.length + pasted.length - 1].node.focus();
+    };
+  }
+  function replace(list) {
+    group.replaceChildren(); rows.length = 0;
+    list.forEach(append);
+    while (rows.length < (poll ? 2 : 1)) append('');
+    sync();
+  }
+  replace([]);
+  return { group, replace, values };
+}
+
+function composerSwitch(label, initial, onChange) {
+  const row = el('button', 'row composer-switch'), track = el('i');
+  let on = initial;
+  row.setAttribute('role', 'switch'); row.setAttribute('aria-label', label); track.setAttribute('aria-hidden', 'true');
+  const paint = () => row.setAttribute('aria-checked', String(on));
+  row.append(el('span', null, label), track); paint();
+  row.onclick = () => { on = !on; paint(); if (onChange) onChange(on) };
+  return { row, value: () => on };
+}
+
+function composerDeadline(changed) {
+  const section = el('section', 'sec'), choices = el('div', 'composer-choices');
+  const custom = communityInput('datetime-local', '截止時間');
+  let selected = 0, shown = [];
+  custom.hidden = true; custom.className = 'composer-date'; custom.oninput = changed;
+  const value = () => selected === 'custom' ? new Date(custom.value).getTime() : selected;
+  function paint() {
+    const stamp = now(), date = new Date(stamp);
+    const at = (days, hour) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, hour).getTime();
+    const options = [['不設（我手動截止）', 0], ['今天 12:00', at(0, 12)], ['今天 18:00', at(0, 18)], ['明天 12:00', at(1, 12)], ['自訂', 'custom']]
+      .filter(([, time]) => !time || time === 'custom' || time > stamp);
+    if (options.length !== shown.length || options.some(([, time], i) => time !== shown[i][1])) {
+      choices.replaceChildren(...options.map(([label, time]) => {
+        const b = el('button', '', label);
+        b.onclick = () => { selected = time; custom.hidden = time !== 'custom'; paint(); changed() };
+        return b;
+      }));
+      shown = options;
+    }
+    shown.forEach(([, time], i) => {
+      const b = choices.children[i];
+      b.classList.toggle('on', time === selected); b.setAttribute('aria-pressed', String(time === selected));
+    });
+  }
+  paint(); section.append(el('h4', null, '截止時間'), choices, custom);
+  return { section, value, paint };
+}
+
+function drawComposer(sb, v, head) {
+  const poll = v.t === 'addPoll', heading = poll ? '發起投票' : '發起點餐';
+  head(heading);
+  const scroll = el('fieldset', 'composer-scroll'), title = communityInput('text', poll ? '題目' : '標題', 60);
+  scroll.setAttribute('aria-label', heading);
+  title.className = 'composer-title'; title.placeholder = poll ? '想問大家什麼？' : '這次想吃什麼？';
+  const desc = communityInput('area', poll ? '說明' : '給大家的備註', 600);
+  desc.rows = 2; desc.placeholder = poll ? '補充題目的背景' : '給大家的點餐提醒'; desc.hidden = true;
+  const more = textLink('加說明', () => {
+    more.hidden = true; desc.hidden = false; more.setAttribute('aria-expanded', 'true'); desc.focus();
+  }); more.setAttribute('aria-expanded', 'false');
+  const intro = el('div', 'composer-intro'); intro.append(title, more, desc); scroll.append(intro);
+  const hint = el('span', 'foot'), submit = el('button', 'btn obar-btn', heading);
+  hint.setAttribute('role', 'status');
+  const bar = el('div', 'obar composer-bar'); bar.append(hint, submit);
+  let list, deadline, shop, multi, names, attempt = null;
+  function validate() {
+    if (attempt) {
+      submit.disabled = !!v.sending;
+      hint.textContent = v.sending ? '' : '重試會送出原內容';
+      return true;
+    }
+    const entries = list.values(), end = deadline.value();
+    let message = '';
+    if (!title.value.trim()) message = poll ? '先寫下想問的事' : '先寫點餐標題';
+    else if (entries.length < (poll ? 2 : 1)) message = poll ? (entries.length ? '再加一個選項' : '請填兩個選項') : '先加一道菜';
+    else if (new Set(entries).size !== entries.length) message = poll ? '選項名稱重複了' : '菜名重複了';
+    else if (end !== 0 && (!Number.isFinite(end) || end <= now())) message = '請選未來的截止時間';
+    hint.textContent = message || entries.length + (poll ? ' 個選項' : ' 道菜');
+    submit.disabled = !!message || !!v.sending;
+    return !message;
+  }
+  list = composerList(poll, () => { if (deadline) validate() });
+  deadline = composerDeadline(validate);
+  title.oninput = validate;
+  if (!poll) {
+    const date = new Date(now());
+    if (date.getHours() >= 14) date.setDate(date.getDate() + 1);
+    title.value = (date.getMonth() + 1) + '/' + date.getDate() + ' 午餐';
+    const meals = ['午餐', '晚餐', '下午茶'], seg = el('div', 'seg');
+    const syncMeals = () => {
+      const matches = title.value.match(/午餐|晚餐|下午茶/g), current = matches && matches[matches.length - 1];
+      meals.forEach((meal, i) => {
+        const b = seg.children[i]; b.classList.toggle('on', meal === current); b.setAttribute('aria-pressed', String(meal === current));
+      });
+    };
+    meals.forEach(meal => {
+      const b = el('button', '', meal);
+      b.onclick = () => {
+        const old = title.value.trimEnd(), matches = old.match(/午餐|晚餐|下午茶/g);
+        if (matches) {
+          const previous = matches[matches.length - 1], start = old.lastIndexOf(previous);
+          title.value = old.slice(0, start) + meal + old.slice(start + previous.length);
+        } else title.value = old ? old + ' ' + meal : meal;
+        if (title.value.length > 60) { title.value = old; toast('標題最多 60 個字'); }
+        syncMeals(); validate();
+      }; seg.append(b);
+    });
+    title.oninput = () => { syncMeals(); validate() }; syncMeals();
+    scroll.append(seg);
+    shop = communityInput('text', '店家', 80); shop.placeholder = '店家（選填）';
+    const shopGroup = el('div', 'group'), shopRow = el('div', 'row composer-line');
+    shopRow.append(shop); shopGroup.append(shopRow); scroll.append(shopGroup);
+  }
+  const section = el('section', 'sec');
+  section.append(el('h4', null, poll ? '選項' : '菜單'));
+  if (!poll && S.recentMenus && S.recentMenus.length) {
+    const previous = el('div', 'group composer-history');
+    const toggle = textLink('用上次的菜單', () => {
+      previous.hidden = !previous.hidden; toggle.setAttribute('aria-expanded', String(!previous.hidden));
+    });
+    toggle.setAttribute('aria-expanded', 'false'); previous.hidden = true;
+    S.recentMenus.forEach(menu => {
+      const b = el('button', 'row', menu.shop ? menu.shop + ' · ' + menu.title : menu.title);
+      b.onclick = () => { list.replace(menu.items); previous.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
+      previous.append(b);
+    });
+    section.append(toggle, previous);
+  }
+  section.append(list.group); scroll.append(section);
+  if (poll) {
+    const switches = el('div', 'group'), note = el('p', 'foot composer-privacy', '不公開名字');
+    note.hidden = true;
+    multi = composerSwitch('可以選好幾個', false);
+    names = composerSwitch('顯示誰投了什麼', true, on => { note.hidden = on });
+    switches.append(multi.row, names.row, note); scroll.append(switches);
+  }
+  scroll.append(deadline.section);
+  submit.onclick = async () => {
+    if (v.sending || !validate()) return;
+    if (!attempt) {
+      const entries = list.values();
+      attempt = { title: title.value.trim(), desc: desc.value.trim(), until: deadline.value() || '', op: opId() };
+      if (poll) Object.assign(attempt, { options: entries, multi: multi.value(), publicNames: names.value() });
+      else Object.assign(attempt, { shop: shop.value.trim(), items: entries.map(name => ({ name })) });
+    }
+    scroll.disabled = true;
+    let reason = '', uncertain = false;
+    const result = await communitySubmit(v.t, attempt, poll ? '投票已發起' : '點餐已發起', submit, null, (message, unknown) => {
+      reason = message; uncertain = unknown;
+    });
+    if (!result && view === v) {
+      $('ss').textContent = uncertain ? reason + '，送出結果尚未確認。' : reason;
+      if (!uncertain) { attempt = null; scroll.disabled = false }
+      validate();
+    }
+  };
+  v.refreshDeadline = () => { if (!scroll.disabled) deadline.paint(); validate() };
+  sb.append(scroll, bar); validate();
+  if (window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) title.focus({ preventScroll: true });
+}
+async function communitySubmit(action, extra, success, button, destination, onFailure) {
   const v = view; if (!v || v.sending) return false; v.sending = true;
   if (button) { button.disabled = true; button.textContent = '送出中…' }
-  if (ADD[action]) { v.op = v.op || opId(); extra = Object.assign({}, extra, { op: v.op }) }
-  const result = await api(action, extra); v.sending = false;
+  const result = await api(action, extra, null, onFailure); v.sending = false;
   if (view !== v) return result;
   if (result) {
     toast(success);
@@ -414,9 +667,56 @@ async function communitySubmit(action, extra, success, button, destination) {
   return result;
 }
 /* 先改畫面、背景再送：按下去馬上有反應，不用等後端。失敗就提示並把畫面換回真正的資料 */
-function quick(mutate, action, extra, done) {
-  const v = view; mutate(); if (view === v && v) drawSheet(); render(); toast(done);
-  api(action, extra).then(okk => { if (view === v && v) { if (!okk) { v.q = null; v.note = null; v.sel = null } drawSheet() } });   // 失敗時 api 已經把原因顯示出來並換回真正的資料，這裡只要重畫
+function quick(action, extra, done) {
+  const list = action === 'votePoll' ? 'polls' : 'orders', key = list + '/' + extra.id;
+  const target = S && S[list] && S[list].find(x => x.id === extra.id);
+  if (!target) { render(); toast('這筆已不存在'); return }
+  if (action === 'proxyOrder' && !target.manage) { render(); toast('目前無法代點'); return }
+  const edit = { list, key, action, extra, done };
+  if (view) view.draftEdited = false;
+  quickIssues.delete(key); pendingQuick.add(edit); projectQuick(); render();
+  return api(action, extra, edit).then(ok => { if (ok) toast(done); return ok });
+}
+// 保留最後一次後端回覆原樣，每次只複製有待送變更的投票／點餐。
+// 舊的背景回覆或前一筆失敗也會套上仍在排隊的後續動作。
+function projectQuick() {
+  S = confirmedState;
+  if (!S || !pendingQuick.size) return;
+  S = Object.assign({}, S);
+  for (const { list, action, extra } of pendingQuick) {
+    const rows = S[list] || [], index = rows.findIndex(x => x.id === extra.id);
+    if (index < 0) continue;
+    const row = rows[index], proxy = action === 'proxyOrder';
+    if (proxy ? !row.manage : row.closed) continue;
+    const x = JSON.parse(JSON.stringify(row));
+    if (action === 'votePoll') {
+      if (!extra.choices.every(i => x.options[i])) continue;
+      pollApply(x, extra.choices);
+    } else {
+      if (extra.quantities.length !== x.items.length) continue;
+      orderApply(x, extra.name, extra.quantities, extra.note);
+    }
+    S[list] = rows.slice(); S[list][index] = x;
+  }
+}
+async function reconcileQuick(edit, reason, canRetry) {
+  pendingQuick.delete(edit);
+  const issue = { edit, reason, canRetry, uncertain: true };
+  quickIssues.set(edit.key, issue);
+  projectQuick(); render(); toast(reason);
+  const read = await request('state');
+  if (S) toast(read ? reason + '。已重新讀取資料' : reason + '。尚未確認，顯示上次的資料');
+  return false;
+}
+function showQuickIssue(sb, issue, x) {
+  const { edit, reason, uncertain, canRetry } = issue, { extra, action } = edit;
+  const message = el('p', 'foot', reason + (uncertain ? '。尚未確認，顯示上次的資料' : '。已重新讀取資料'));
+  message.setAttribute('role', 'status'); sb.append(message);
+  if (!canRetry || (action === 'proxyOrder' ? !x.manage : x.closed)) return;
+  const line = extra.quantities && x.lines.find(l => l.name === extra.name);
+  const matches = extra.choices ? JSON.stringify(x.myChoices) === JSON.stringify(extra.choices)
+    : line ? JSON.stringify(line.quantities) === JSON.stringify(extra.quantities) && line.note === extra.note : !extra.quantities.some(Boolean);
+  if (!matches) sb.append(textLink('再試一次', () => quick(action, extra, edit.done)));
 }
 function pollApply(x, choices) {
   const old = x.voted ? (x.myChoices || []) : [];
@@ -433,14 +733,16 @@ function orderApply(x, who, quantities, note) {
   x.items.forEach((it, i) => it.count = x.lines.reduce((n, l) => n + (l.quantities[i] || 0), 0));
   x.count = x.items.reduce((n, it) => n + it.count, 0); x.total = x.lines.reduce((n, l) => n + l.total, 0); x.unpriced = x.lines.some(l => l.unpriced);
   if (who === me) x.ordered = x.lines.some(l => l.name === me);
-  x.missing = (x.missing || []).filter(n => n !== who); 
+  x.missing = S.orderParticipants ? S.orderParticipants.filter(n => !x.lines.some(line => line.name === n))
+    : (x.missing || []).filter(n => n !== who);
 }
 function orderSteppers(x, quantities, onChange) {
   const group = el('div', 'group');
   x.items.forEach((it, i) => {
     const stepper = el('div', 'community-stepper'), value = el('output', null, String(quantities[i])), minus = el('button', '', '−'), plus = el('button', '', '+');
+    value.setAttribute('aria-live', 'polite');
     minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
-    const r = row('community-item', [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), stepper]);
+    const r = row('community-item', [main(it.name), stepper]);
     const sync = () => { value.textContent = String(quantities[i]); minus.disabled = quantities[i] === 0; plus.disabled = quantities[i] === 9; r.classList.toggle('picked', quantities[i] > 0); onChange() };
     minus.onclick = () => { if (quantities[i] > 0) quantities[i]--; sync() }; plus.onclick = () => { if (quantities[i] < 9) quantities[i]++; sync() }; stepper.append(minus, value, plus); group.append(r); sync();
   });
@@ -454,93 +756,55 @@ function communityManagement(sb, x, poll) {
   actions.append(textLink('刪除', () => open({ t: 'del', kind: 'del' + suffix, id: x.id, name: x.title }), 'red'));
   sb.append(actions);
 }
-function orderAmount(line) { return line.total + ' 元' + (line.unpriced ? '＋未定價品項' : '') }
-function orderText(x, colleagues) {
-  const lines = [x.title + (x.shop ? '｜' + x.shop : '')];
-  if (colleagues) {
-    x.lines.forEach(v => lines.push(v.name + '：' + x.items.map((it, i) => v.quantities[i] ? it.name + ' × ' + v.quantities[i] : '').filter(Boolean).join('、') + '；' + orderAmount(v) + '；' + (v.paid ? '已付' : '未付') + (v.note ? '；備註：' + v.note : '')));
-    lines.push('未付：' + (x.lines.filter(v => !v.paid).map(v => v.name).join('、') || '無'));
-    lines.push('已定價合計：' + x.total + ' 元' + (x.unpriced ? '（另有未定價品項）' : ''));
-  } else {
-    x.items.filter(v => v.count).forEach(v => lines.push(v.name + ' × ' + v.count));
-    const notes = x.lines.filter(v => v.note);
-    if (notes.length) { lines.push('備註（各筆訂單）：'); notes.forEach(v => lines.push(x.items.map((it, i) => v.quantities[i] ? it.name + ' × ' + v.quantities[i] : '').filter(Boolean).join('、') + '：' + v.note)) }
+function orderText(x) {
+  const lines = x.items.filter(v => v.count).map(v => v.name + ' × ' + v.count);
+  const notes = x.lines.filter(v => v.note);
+  if (notes.length) {
+    lines.push('備註（各筆訂單）：');
+    notes.forEach(v => lines.push(x.items.map((it, i) => v.quantities[i] ? it.name + ' × ' + v.quantities[i] : '').filter(Boolean).join('、') + '：' + v.note));
   }
   lines.push('總份數：' + x.count + ' 份'); return lines.join('\n');
 }
-async function copyOrderText(x, colleagues) {
-  const text = orderText(x, colleagues);
+async function copyOrderText(x) {
+  const text = orderText(x);
   try { await navigator.clipboard.writeText(text); toast('已複製') }
-  catch (e) { open({ t: 'copyOrder', text, title: colleagues ? '給同事的對帳文字' : '給店家的訂單文字' }) }
+  catch (e) { open({ t: 'copyOrder', text, title: '給店家的訂單文字' }) }
 }
 function drawCommunity(sb, v, head) {
   if (v.t === 'copyOrder') {
     head(v.title, '複製沒有成功，請長按下方文字選取並複製');
     const text = communityInput('area', '訂單文字', null, v.text); text.readOnly = true; text.rows = 12; text.onclick = () => text.select(); sb.append(field('可長按選取', text)); return;
   }
-  if (v.t === 'addPoll' || v.t === 'addOrder') {
-    const poll = v.t === 'addPoll'; head(poll ? '發起投票' : '發起點餐', poll ? '截止前同事可以改票' : '送出後同事就能點餐');
-    const title = communityInput('text', poll ? '題目' : '標題', 60), desc = communityInput('area', poll ? '說明' : '給大家的備註', 600), until = communityInput('datetime-local', '截止時間'); desc.rows = 3;
-    sb.append(field(poll ? '題目' : '標題', title));
-    let multi, names, options = [], items = [], shop;
-    if (poll) {
-      const group = el('div', 'community-fields');
-      const redraw = () => {
-        group.replaceChildren(); options.forEach((node, i) => { const r = el('div', 'community-option-edit'); node.setAttribute('aria-label', '選項 ' + (i + 1)); node.placeholder = '選項 ' + (i + 1);
-          const remove = communityButton('移除', () => { options.splice(i, 1); redraw() }, 'gray'); remove.disabled = options.length <= 2; remove.setAttribute('aria-label', '移除選項 ' + (i + 1)); r.append(node, remove); group.append(r) });
-        const add = communityButton('增加選項', () => { options.push(communityInput('text', '新選項', 80)); redraw() }, 'gray'); add.disabled = options.length >= 12; group.append(add);
-      };
-      options = [communityInput('text', '選項 1', 80), communityInput('text', '選項 2', 80)]; redraw();
-      multi = communityCheck('可複選', false); names = communityCheck('公開誰投了什麼', true);
-      sb.append(el('p', 'foot', '選項 2–12 個'), group, multi.wrap, names.wrap, el('p', 'foot', '取消公開後，同事之間只看得到票數，看不到誰投什麼。'));
-    } else {
-      shop = communityInput('text', '店家', 80); sb.append(field('店家（可空）', shop));
-      const paste = communityInput('area', '快速貼上品項', 5000); paste.rows = 3; paste.placeholder = '排骨便當 100\n雞腿便當 120\n素食便當';
-      const group = el('div', 'community-fields');
-      const addItem = (name = '', price = '') => { items.push({ name: communityInput('text', '品項名稱', 80, name), price: communityInput('number', '價格', null, price) }); };
-      const redraw = () => {
-        group.replaceChildren(); items.forEach((item, i) => { const r = el('div', 'community-item-edit'); item.price.min = '0'; item.price.max = '1000000'; item.price.step = '1'; item.price.placeholder = '未定價';
-          const remove = communityButton('移除', () => { items.splice(i, 1); redraw() }, 'gray'); remove.disabled = items.length <= 1; remove.setAttribute('aria-label', '移除品項 ' + (i + 1));
-          r.append(field('品項 ' + (i + 1), item.name), field('元（可空）', item.price), remove); group.append(r) });
-        const add = communityButton('增加品項', () => { addItem(); redraw() }, 'gray'); add.disabled = items.length >= 30; group.append(add);
-      };
-      addItem(); redraw();
-      const importButton = communityButton('加入貼上的品項', () => { const parsed = parseMenu(paste.value), existing = items.filter(v => v.name.value.trim() || v.price.value !== '');
-        if (!parsed.length || parsed.length + existing.length > 30) { communityError('請貼上品項，合計最多 30 個'); return }
-        items = existing; parsed.forEach(v => addItem(v.name, v.price == null ? '' : String(v.price))); paste.value = ''; redraw();
-      }, 'gray');
-      sb.append(field('快速貼上（每行一項，行尾數字當價格）', paste), importButton, group);
-    }
-    sb.append(field(poll ? '說明（可空）' : '給大家的備註（可空）', desc), field('截止時間（留空由你手動截止）', until));
-    const submit = communityButton(poll ? '發起投票' : '發起點餐', () => {
-      const end = communityDeadline(until); if (end === null) return;
-      if (!title.value.trim()) { communityError(poll ? '請填投票題目' : '請填點餐標題'); return }
-      const payload = { title: title.value, desc: desc.value, until: end };
-      if (poll) Object.assign(payload, { options: options.map(n => n.value), multi: multi.node.checked, publicNames: names.node.checked });
-      else Object.assign(payload, { shop: shop.value, items: items.map(it => ({ name: it.name.value, price: it.price.value === '' ? null : Number(it.price.value) })) });
-      return communitySubmit(v.t, payload, poll ? '投票已發起' : '點餐已發起', submit);
-    }); sb.append(submit); return;
-  }
+  if (v.t === 'addPoll' || v.t === 'addOrder') { drawComposer(sb, v, head); return }
   const poll = v.t === 'poll', x = (poll ? S.polls || [] : S.orders || []).find(x => x.id === v.id);
-  if (!x) { head('這筆已不存在', '請關閉面板，重新選擇'); return }
+  if (poll || v.t === 'order') v.scrollNode = sb;
+  if (!x) { sb.classList.remove('dock-body'); head('這筆已不存在', '請關閉面板，重新選擇'); return }
+  let footer;
+  if (v.t === 'order' && !x.closed) {
+    const content = el('div', 'order-scroll');
+    footer = el('div', 'obar'); sb.append(content, footer); sb = v.scrollNode = content;
+  } else sb.classList.remove('dock-body');
   head(x.title, communityTime(x) + '・' + x.by + ' 發起');
+  const issue = quickIssues.get((poll ? 'polls' : 'orders') + '/' + x.id);
+  if (issue && v.t !== 'orderEdit') showQuickIssue(sb, issue, x);
   if (x.desc) sb.append(el('p', 'community-description', x.desc));
   if (poll) {
     sb.append(el('p', 'foot', (x.multi ? '可以選好幾個' : '選一個') + '・' + x.voters + ' 人已投' + (x.publicNames ? '' : '・不公開名字')));
-    const selected = x.multi ? (v.sel = v.sel || new Set(x.myChoices || [])) : new Set(x.myChoices || []), list = el('div', 'popts');   // 複選勾到一半的內容記在面板上，背景更新重畫也不會掉
+    const selected = x.multi && v.draftEdited ? v.sel : new Set(x.myChoices || []), list = el('div', 'popts');
+    v.sel = x.multi ? selected : null;
     x.options.forEach((option, i) => {
       const on = selected.has(i), b = el('button', 'popt' + (on ? ' on' : '') + (x.multi ? ' multi' : '')); b.disabled = x.closed; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', option.label);
       const fill = el('i', 'popt-fill'); fill.style.width = option.percent + '%';
       const num = el('span', 'popt-num'); num.append(el('b', null, option.percent + '%'), el('small', null, option.count + ' 票'));
       b.append(fill, el('span', 'popt-mark'), el('span', 'popt-label', option.label), num);
-      b.onclick = x.multi ? () => { on ? selected.delete(i) : selected.add(i); drawSheet() }
-        : () => { if (on && x.voted) { toast('你已經選這個了'); return } quick(() => pollApply(x, [i]), 'votePoll', { id: x.id, choices: [i] }, x.voted ? '已改投「' + option.label + '」' : '已投給「' + option.label + '」') };
+      b.onclick = x.multi ? () => { v.draftEdited = true; on ? selected.delete(i) : selected.add(i); drawSheet() }
+        : () => { if (on && x.voted) { toast('你已經選這個了'); return } quick('votePoll', { id: x.id, choices: [i] }, x.voted ? '已改投「' + option.label + '」' : '已投給「' + option.label + '」') };
       const wrap = el('div', 'popt-wrap'); wrap.append(b);
-      if (option.names && option.names.length) wrap.append(el('p', 'popt-names', (x.bossOnly ? '只有你看得到：' : '') + option.names.join('、')));
+      if (option.names && option.names.length) wrap.append(el('p', 'popt-names', option.names.join('、')));
       list.append(wrap);
     }); sb.append(list);
     if (x.multi && !x.closed) { const cs = Array.from(selected).sort((a, b) => a - b), changed = JSON.stringify(cs) !== JSON.stringify((x.myChoices || []).slice().sort((a, b) => a - b));
-      const submit = communityButton(!x.voted ? '送出投票' : changed ? '送出改票' : '已投票', () => { if (!cs.length) { communityError('請至少選一個'); return } quick(() => pollApply(x, cs), 'votePoll', { id: x.id, choices: cs }, '已投票') }); submit.disabled = !!x.voted && !changed; sb.append(submit) }
+    const submit = communityButton(!x.voted ? '送出投票' : changed ? '送出改票' : '已投票', () => { if (!cs.length) { communityError('請至少選一個'); return } quick('votePoll', { id: x.id, choices: cs }, '已投票') }, 'queue-submit'); submit.disabled = !!x.voted && !changed; sb.append(submit) }
     if (x.manage) sb.append(el('p', 'foot', '還沒投：' + (x.missing.join('、') || '大家都投了')));
     communityManagement(sb, x, true); return;
   }
@@ -553,53 +817,49 @@ function drawCommunity(sb, v, head) {
     if (proxy) { (x.names || []).forEach(name => { const opt = el('option', null, name); opt.value = name; select.append(opt) }); target = (x.names || []).includes(v.name || me) ? v.name || me : (x.names || [])[0]; select.value = target; sb.append(field('幫誰點餐', select)) }
     const editPerson = () => {
       target = proxy ? select.value : me; body.replaceChildren(); const old = x.lines.find(v => v.name === target), quantities = x.items.map((it, i) => old ? old.quantities[i] || 0 : 0);
-      const summary = el('p', 'community-total'), update = () => { const total = x.items.reduce((n, it, i) => n + (it.price == null ? 0 : it.price * quantities[i]), 0), unknown = x.items.some((it, i) => it.price == null && quantities[i] > 0); summary.textContent = quantities.reduce((a, b) => a + b, 0) + ' 份 · ' + total + ' 元' + (unknown ? '＋未定價品項' : '') };
-      const group = el('div', 'group'); x.items.forEach((it, i) => {
-        const stepper = el('div', 'community-stepper'), value = el('output', null, String(quantities[i])), minus = el('button', '', '−'), plus = el('button', '', '+');
-        value.setAttribute('aria-live', 'polite'); minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
-        const sync = () => { value.textContent = String(quantities[i]); minus.disabled = quantities[i] === 0; plus.disabled = quantities[i] === 9; update() };
-        minus.onclick = () => { if (quantities[i] > 0) quantities[i]--; sync() }; plus.onclick = () => { if (quantities[i] < 9) quantities[i]++; sync() }; sync(); stepper.append(minus, value, plus);
-        group.append(row('community-item', [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), stepper]));
-      });
+      const summary = el('p', 'community-total'), update = () => { summary.textContent = '已選 ' + quantities.reduce((a, b) => a + b, 0) + ' 份' };
+      const group = orderSteppers(x, quantities, update);
       const note = communityInput('text', '點餐備註', 200, old ? old.note : ''); note.placeholder = '飯少、不要辣';
-      const submit = communityButton('送出點餐', () => { const qs = quantities.slice(), nt = note.value.trim(), who = target; view = { t: 'order', id: x.id }; quick(() => orderApply(x, who, qs, nt), proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: who, quantities: qs, note: nt }, qs.some(q => q > 0) ? '已幫 ' + who + ' 點好' : '已取消 ' + who + ' 的點餐') });
-      body.append(group, summary, field('備註（可空）', note), el('p', 'foot', '每項最多 9 份；全部歸零再送出即可取消。改單後需重新確認收錢。'), submit); update();
+      const submit = communityButton('送出點餐', () => { const qs = quantities.slice(), nt = note.value.trim(), who = target; view = { t: 'order', id: x.id }; quick(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: who, quantities: qs, note: nt }, qs.some(q => q > 0) ? '已幫 ' + who + ' 點好' : '已取消 ' + who + ' 的點餐') });
+      body.append(group, summary, field('備註（可空）', note), el('p', 'foot', '每項最多 9 份，全部歸零再送出即可取消。'), submit); update();
     }; select.onchange = editPerson; editPerson(); sb.append(body); return;
   }
   if (x.shop) sb.append(el('p', 'foot', '店家：' + x.shop));
   if (!x.closed) {
-    const mineLine = x.lines.find(l => l.name === me), base = x.items.map((it, i) => mineLine ? mineLine.quantities[i] || 0 : 0), q = v.q = v.q || base.slice();
-    if (v.note == null) v.note = mineLine ? mineLine.note : '';
-    const menu = el('div', 'group omenu'), bar = el('div', 'obar'), sum = el('b'), submit = el('button', 'btn obar-btn');
+    const mineLine = x.lines.find(l => l.name === me), base = x.items.map((it, i) => mineLine ? mineLine.quantities[i] || 0 : 0), q = v.q = v.draftEdited ? v.q : base.slice();
+    if (!v.draftEdited) v.note = mineLine ? mineLine.note : '';
+    const menu = el('div', 'group omenu'), bar = footer, sum = el('b'), submit = el('button', 'btn obar-btn queue-submit');
     const note = communityInput('text', '點餐備註', 200, v.note); note.className = 'onote'; note.placeholder = '備註（飯少、不要辣）';
-    const update = () => { const total = x.items.reduce((n, it, i) => n + (it.price == null ? 0 : it.price * q[i]), 0), cnt = q.reduce((a, b) => a + b, 0), changed = JSON.stringify(q) !== JSON.stringify(base) || note.value.trim() !== (mineLine ? mineLine.note : '');
-      sum.textContent = cnt ? cnt + ' 份・' + total + ' 元' : '還沒選'; submit.textContent = !mineLine ? '送出' : cnt ? (changed ? '送出修改' : '已點好') : '取消點餐'; submit.disabled = mineLine ? !changed : !cnt; bar.classList.toggle('idle', submit.disabled) };
+    const update = () => { const cnt = q.reduce((a, b) => a + b, 0), changed = JSON.stringify(q) !== JSON.stringify(base) || note.value.trim() !== (mineLine ? mineLine.note : '');
+      sum.textContent = '已選 ' + cnt + ' 份'; submit.textContent = !mineLine ? '送出' : cnt ? (changed ? '送出修改' : '已點好') : '取消點餐'; submit.disabled = mineLine ? !changed : !cnt; bar.classList.toggle('idle', submit.disabled) };
     x.items.forEach((it, i) => {
       const st = el('div', 'ostep'), minus = el('button', 'ostep-b', '−'), val = el('output', null, ''), plus = el('button', 'ostep-b', '+');
       minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
-      const r = row('oitem', [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), st]);
-      const sync = () => { val.textContent = String(q[i]); st.classList.toggle('on', q[i] > 0); r.classList.toggle('picked', q[i] > 0); plus.disabled = q[i] === 9; update() };
-      minus.onclick = () => { if (q[i] > 0) q[i]--; sync() }; plus.onclick = () => { if (q[i] < 9) q[i]++; sync() }; st.append(minus, val, plus); menu.append(r); sync();
+      const r = row('oitem', [main(it.name), st]);
+      const sync = () => { val.textContent = String(q[i]); st.classList.toggle('on', q[i] > 0); r.classList.toggle('picked', q[i] > 0); minus.disabled = q[i] === 0; plus.disabled = q[i] === 9; update() };
+      minus.onclick = () => { v.draftEdited = true; if (q[i] > 0) q[i]--; sync() }; plus.onclick = () => { v.draftEdited = true; if (q[i] < 9) q[i]++; sync() }; st.append(minus, val, plus); menu.append(r); sync();
     });
-    note.oninput = () => { v.note = note.value; update() }; menu.append(note);
-    submit.onclick = () => { const qs = q.slice(), nt = note.value.trim(); quick(() => orderApply(x, me, qs, nt), 'submitOrder', { id: x.id, name: me, quantities: qs, note: nt }, qs.some(n => n > 0) ? '點好了' : '已取消點餐') };
-    bar.append(sum, submit); sb.append(menu, bar); update();
+    note.oninput = () => { v.draftEdited = true; v.note = note.value; update() };
+    note.oncompositionstart = () => { v.composing = true };
+    note.oncompositionend = () => {
+      v.composing = false; note.oninput();
+      if (view === v) drawSheet();
+    };
+    menu.append(note);
+    submit.onclick = () => { const qs = q.slice(), nt = note.value.trim(); quick('submitOrder', { id: x.id, name: me, quantities: qs, note: nt }, qs.some(n => n > 0) ? '點好了' : '已取消點餐') };
+    bar.append(sum, submit); sb.append(menu); update();
   }
-  const title = el('div', 'ohead'); title.append(el('h4', null, '大家點的'), el('span', null, x.count ? x.count + ' 份・' + x.total + ' 元' + (x.unpriced ? '＋未定價' : '') : '還沒有人點'));
+  const title = el('div', 'ohead'); title.append(el('h4', null, '大家點的'), el('span', null, x.count ? x.count + ' 份' : '還沒有人點'));
   sb.append(title);
   const picked = x.items.filter(it => it.count > 0);
   if (picked.length) { const chips = el('div', 'osum'); picked.forEach(it => { const c = el('span'); c.append(el('span', null, it.name), el('b', null, '×' + it.count)); chips.append(c) }); sb.append(chips) }
   if (x.lines.length) { const people = el('div', 'group opeople');
     x.lines.forEach(line => {
       const r = el('div', 'operson'), info = el('div'); info.append(el('b', null, line.name), el('p', null, x.items.map((it, i) => line.quantities[i] ? it.name + (line.quantities[i] > 1 ? ' ×' + line.quantities[i] : '') : '').filter(Boolean).join('、') + (line.note ? '（' + line.note + '）' : '')));
-      const right = el('div', 'operson-r'); right.append(el('b', null, orderAmount(line)));
-      if (x.manage) { const paid = el('button', 'opaid' + (line.paid ? ' on' : ''), line.paid ? '已收' : '未收'); paid.setAttribute('aria-pressed', String(!!line.paid)); paid.setAttribute('aria-label', line.name + (line.paid ? ' 已收錢，點一下改回未收' : ' 未收錢，點一下標成已收'));
-        paid.onclick = () => { const on = !line.paid; quick(() => { line.paid = on }, 'payOrder', { id: x.id, name: line.name, paid: on }, on ? line.name + ' 已收' : line.name + ' 改回未收') }; right.append(paid) }
-      else if (line.paid) right.append(el('span', 'opaid-t', '已付'));
-      r.append(info, right); people.append(r);
+      r.append(info); people.append(r);
     }); sb.append(people) }
   sb.append(el('p', 'foot', '還沒點：' + (x.missing.join('、') || '大家都點了')));
-  if (x.manage) { const links = el('div', 'olinks'); links.append(textLink('幫別人點', () => open({ t: 'orderEdit', id: x.id, proxy: true })), textLink('複製訂單給店家', () => copyOrderText(x, false)), textLink('複製對帳', () => copyOrderText(x, true))); sb.append(links) }
+  if (x.manage) { const links = el('div', 'olinks'); links.append(textLink('幫別人點', () => open({ t: 'orderEdit', id: x.id, proxy: true })), textLink('複製訂單給店家', () => copyOrderText(x))); sb.append(links) }
   communityManagement(sb, x, false);
 }
 
@@ -608,6 +868,18 @@ const ADD = { addPoll: 1, addOrder: 1, addNote: 1, addEvent: 1, addWish: 1 };   
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) { const v0 = view; if (v0 && ADD[action]) { v0.op = v0.op || opId(); extra = Object.assign({}, extra, { op: v0.op }) } const okk = await api(action, extra); if (view === v0 && (okk || !(v0 && FORM[v0.t]))) close(); if (okk) toast(done) }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
+// LINE 與 Safari 在鍵盤出現時會縮小可視區，版面高度有時維持原值。
+if (window.visualViewport) {
+  const viewport = window.visualViewport;
+  const fitSheet = () => {
+    if (viewport.scale !== 1) return;
+    sheet.style.setProperty('--visible-height', viewport.height + 'px');
+    sheet.style.setProperty('--covered-bottom', Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height) + 'px');
+  };
+  viewport.addEventListener('resize', fitSheet);
+  viewport.addEventListener('scroll', fitSheet);
+  fitSheet();
+}
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
 function close() { view = null; sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render() }
 scrim.onclick = close; $("sx").onclick = close;
@@ -616,7 +888,7 @@ try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
 /* 面板可以往下拖：跟著手指走，放手時看速度與位置決定關閉或彈回；往上拉有阻力 */
 (() => { const g = $("grab"); let y0 = 0, hist = [], on = false;
   const rubber = (o, dim) => (o * dim * .55) / (dim + .55 * Math.abs(o));
-  g.addEventListener("pointerdown", e => { if (e.target.closest("button")) return; on = true; y0 = e.clientY; hist = [[e.timeStamp, e.clientY]]; g.setPointerCapture(e.pointerId); sheet.classList.add("drag") });
+  g.addEventListener("pointerdown", e => { const title = e.target.closest(".shead>div"); if (e.target.closest("button") || (title && title.scrollHeight > title.clientHeight)) return; on = true; y0 = e.clientY; hist = [[e.timeStamp, e.clientY]]; g.setPointerCapture(e.pointerId); sheet.classList.add("drag") });
   g.addEventListener("pointermove", e => { if (!on) return; const dy = e.clientY - y0; hist.push([e.timeStamp, e.clientY]); if (hist.length > 5) hist.shift(); sheet.style.transform = "translateY(" + (dy >= 0 ? dy : rubber(dy, sheet.offsetHeight)) + "px)" });
   const end = e => { if (!on) return; on = false; sheet.classList.remove("drag"); const dy = e.clientY - y0, sm = [...hist, [e.timeStamp, e.clientY]].filter(h => h[0] >= e.timeStamp - 100), a = sm[0], b = sm[sm.length - 1];
     const v = b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) * 1000 : 0, projected = dy + (v / 1000) * .998 / (1 - .998) * .25;
@@ -634,7 +906,12 @@ try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
     liffReady.catch(e => { if (!S) gate("打不開", "請關掉重新點一次連結。（" + (e && e.message || e) + "）") });
     $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
     await api("state");                // 更新失敗就維持唯讀，不讓人拿舊班表操作
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) { checkVersion(); api("state") } });
-    setInterval(() => { if (!document.hidden && !view && S) { checkVersion(); api("state") } }, 60000);
+    const refreshVisible = (retryGate) => {
+      if (document.hidden) return;
+      if (view && view.refreshDeadline) view.refreshDeadline();
+      else if (!view && (S || retryGate)) { checkVersion(); api("state") }
+    };
+    document.addEventListener("visibilitychange", () => refreshVisible(true));
+    setInterval(refreshVisible, 60000);
   } catch (e) { gate("打不開", "請關掉重新點一次連結。" + (e && e.message ? "（" + e.message + "）" : "")) }
 })();
