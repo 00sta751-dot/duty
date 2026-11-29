@@ -376,6 +376,85 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 .community-option.mine .community-vote,.community-option.mine .check span{font-weight:600}
 .community-option.mine .community-track div{background:var(--accent)}
 .community-option:not(.mine) .community-track div{background:var(--label3)}
+
+/* ---- 投票點餐（1130 重做外觀）---- */
+.cnews{display:flex;gap:8px;padding:0 4px}
+.cnews:empty{display:none}
+.cnew{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px 0 10px;border-radius:18px;background:var(--accent-soft);color:var(--accent);font-size:15px;font-weight:600}
+.cnew i{font-style:normal;font-size:20px;font-weight:400;line-height:1;margin-top:-2px}
+.cnew:active{opacity:.6}
+.cstack{display:flex;flex-direction:column;gap:12px}
+.cstack .empty{background:var(--card);border-radius:20px}
+.ccard{display:flex;flex-direction:column;gap:6px;width:100%;padding:16px 18px;border-radius:20px;background:var(--card);text-align:left;transition:transform .12s ease-out}
+.ccard:active{transform:scale(.985)}
+.ccard-top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:20px}
+.ccard-kind{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--label2)}
+.ccard-kind svg{width:15px;height:15px}
+.ccard.todo .ccard-kind{color:var(--accent)}
+.ccard-time{font-size:13px;color:var(--orange);font-variant-numeric:tabular-nums}
+.ccard.ended .ccard-time{color:var(--label3)}
+.ccard-title{font-size:20px;line-height:1.25;font-weight:700;letter-spacing:-.012em;overflow-wrap:anywhere}
+.ccard.ended .ccard-title{color:var(--label2);font-weight:600}
+.ccard-foot{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-top:6px}
+.ccard-meta{flex:none;font-size:15px;color:var(--label2);font-variant-numeric:tabular-nums}
+.ccard-state{min-width:0;font-size:15px;color:var(--label2);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccard-state.go{flex:none;color:var(--accent);font-weight:600}
+.ccard-state.go::after{content:" ›"}
+.ccard-state.done{color:var(--green)}
+.popts{display:flex;flex-direction:column;gap:8px}
+.popt{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 16px 10px 14px;border-radius:16px;background:var(--card);overflow:hidden;text-align:left;transition:transform .12s ease-out}
+.popt:active:not(:disabled){transform:scale(.985)}
+.popt-fill{position:absolute;left:0;top:0;bottom:0;background:var(--fill);transition:width .45s var(--ease);pointer-events:none}
+.popt.on .popt-fill{background:var(--accent-soft)}
+.popt>span{position:relative}
+.popt-mark{flex:none;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--label3);transition:background .15s,border-color .15s}
+.popt.multi .popt-mark{border-radius:7px}
+.popt.on .popt-mark{background:var(--accent);border-color:var(--accent)}
+.popt.on .popt-mark::after{content:"";position:absolute;left:7px;top:3px;width:5px;height:10px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.popt:disabled .popt-mark{display:none}
+.popt-label{flex:1;min-width:0;font-size:17px;line-height:1.3;overflow-wrap:anywhere}
+.popt.on .popt-label{font-weight:600}
+.popt-num{flex:none;display:flex;flex-direction:column;align-items:flex-end;font-variant-numeric:tabular-nums}
+.popt-num b{font-size:17px;font-weight:600}
+.popt-num small{font-size:12px;color:var(--label2)}
+.popt-names{margin:6px 16px 4px;font-size:13px;line-height:1.4;color:var(--label2)}
+.omenu{overflow:visible}
+.oitem{min-height:60px}
+.oitem+.oitem,.onote{border-top:.5px solid var(--sep)}
+.oitem.picked .main b{color:var(--accent)}
+.ostep{flex:none;display:flex;align-items:center;height:36px;border-radius:18px;background:var(--fill);transition:background .15s}
+.ostep.on{background:var(--accent-soft)}
+.ostep-b{width:40px;height:36px;font-size:22px;font-weight:400;line-height:1;color:var(--accent)}
+.ostep-b:disabled{color:var(--label3)}
+.ostep output{min-width:20px;text-align:center;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.ostep:not(.on) output,.ostep:not(.on) .ostep-b:first-child{display:none}
+.ostep:not(.on){width:36px;justify-content:center}
+.ostep:not(.on) .ostep-b{width:36px}
+.onote{display:block;width:100%;height:50px;padding:0 16px;background:none;border:0;font:inherit;font-size:16px;color:var(--label);outline:0}
+.onote::placeholder{color:var(--label3)}
+.obar{position:sticky;bottom:-20px;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-4px -16px -8px;padding:10px 16px 12px 20px;background:var(--bar);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border-top:.5px solid var(--sep)}
+.obar>b{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.obar.idle>b{color:var(--label2);font-weight:500}
+.obar-btn{width:auto;min-width:112px;height:44px;line-height:44px;border-radius:22px;padding:0 22px}
+.obar-btn:disabled{background:var(--fill);color:var(--label3)}
+.ohead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:8px 4px 0}
+.ohead h4{margin:0;font-size:20px;font-weight:700;letter-spacing:-.012em}
+.ohead span{font-size:15px;color:var(--label2);font-variant-numeric:tabular-nums}
+.osum{display:flex;flex-wrap:wrap;gap:8px}
+.osum>span{display:inline-flex;align-items:baseline;gap:6px;padding:8px 12px;border-radius:12px;background:var(--card);font-size:15px}
+.osum b{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.operson{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px}
+.operson+.operson{border-top:.5px solid var(--sep)}
+.operson>div:first-child{min-width:0}
+.operson b{font-size:16px;font-weight:600}
+.operson p{margin:2px 0 0;font-size:14px;line-height:1.4;color:var(--label2);overflow-wrap:anywhere}
+.operson-r{flex:none;display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+.opaid{height:30px;min-width:52px;padding:0 10px;border-radius:15px;background:var(--fill);color:var(--label2);font-size:13px;font-weight:600}
+.opaid.on{background:rgba(36,138,61,.14);color:var(--green)}
+.opaid-t{font-size:13px;font-weight:600;color:var(--green)}
+.olinks{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 20px;padding:4px 0}
+.olink{min-height:44px;padding:0 4px;font-size:15px;font-weight:500;color:var(--accent)}
+.olink.red{color:var(--red)}
 .community-status{flex:none;font-size:13px;color:var(--label2)}
 .community-fields{display:flex;flex-direction:column;gap:12px;min-width:0}
 .community-option-edit{display:flex;gap:8px;align-items:center}
@@ -455,9 +534,9 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
   <!-- 投票與點餐 -->
   <div class="page" id="p-community" hidden>
     <div class="head"><div><h1>投票點餐</h1></div></div>
-    <div id="communityCreate" class="community-actions"></div>
-    <section class="sec"><h2>進行中</h2><div id="communityList" class="group"></div></section>
-    <section class="sec"><button id="communityToggle" class="fold" type="button" hidden></button><div id="communityPast" class="group" hidden></div></section>
+    <div id="communityCreate" class="cnews"></div>
+    <section class="sec"><h2>進行中</h2><div id="communityList" class="cstack"></div></section>
+    <section class="sec"><button id="communityToggle" class="fold" type="button" hidden></button><div id="communityPast" class="cstack" hidden></div></section>
   </div>
   <!-- 許願池 -->
   <div class="page" id="p-wish" hidden>
@@ -483,6 +562,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=29"></script>
-<script src="app.js?v=29"></script>
+<script src="config.js?v=30"></script>
+<script src="app.js?v=30"></script>
 </body></html>
