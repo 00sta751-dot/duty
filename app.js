@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 12;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 13;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
@@ -119,8 +119,11 @@ function render() {
   evs.forEach(e => eb.append(eventRow(e)));
   if (S.admin) eb.append(adminRow("＋ 新增活動", { t: "addEvent" }));
 
+  const wp = $("wish"); wp.replaceChildren(); wp.append(adminRow("＋ 我要許願", { t: "addWish" }));
+  if (S.admin) wp.append(adminRow("看大家許了什麼（" + (S.wishes || []).length + "）", { t: "wishes" }));
   const lg = $("adminLog"); lg.replaceChildren(); $("logSec").hidden = !S.admin;
-  if (S.admin) lg.append(adminRow("查看操作紀錄", { t: "log" }));
+  if (S.admin) { const bound = (S.members || []).filter(m => m.status === "已核准" || m.status === "管理員").length;
+    lg.append(adminRow("成員名單（已綁定 " + bound + "／" + (S.names || []).length + "）", { t: "members" }), adminRow("查看操作紀錄", { t: "log" })) }
 
   const inbox = $("inbox"); inbox.replaceChildren();
   const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
@@ -187,6 +190,21 @@ function drawSheet() {
     if (!v.rows) { g.append(el("div", "empty", "讀取中…")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
     else if (!v.rows.length) g.append(el("div", "empty", "還沒有紀錄。"));
     else v.rows.forEach(r => { const row = el("div", "row"), m = el("div", "main"); m.append(el("b", null, r[1] + "　" + r[3]), el("span", null, r[0])); row.append(m); g.append(row) });
+  } else if (v.t === "addWish") { $("st").textContent = "許願池"; $("ss").textContent = "想要什麼福利、活動、設備都可以寫。只有澤君看得到";
+    const tx = input("area", "例：想要每月一次下午茶、想辦員工旅遊、店裡想要一台咖啡機…", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名（連澤君也不會知道是誰寫的）"));
+    const b = el("button", "btn", "送出願望"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } send("addWish", { text: tx.value, anon: an.checked }, "收到你的願望了") };
+    sb.append(field("我的願望", tx), al, b);
+  } else if (v.t === "wishes") { const ws = (S.wishes || []).slice().reverse(); $("st").textContent = "大家的願望"; $("ss").textContent = "共 " + ws.length + " 則，只有你看得到";
+    const g = el("div", "group"); if (!ws.length) g.append(el("div", "empty", "還沒有人許願。"));
+    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by)); const x = el("button", "act", "刪除"); x.style.color = "var(--red)"; x.onclick = () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }); h.append(x);
+      d.append(h, el("small", null, w.at), el("p", null, w.text)); g.append(d) }); sb.append(g);
+  } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; $("st").textContent = "成員名單"; $("ss").textContent = "名字對應的是哪個 LINE 帳號。綁錯或離職可以解除";
+    const g = el("div", "group");
+    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), r = el("div", "row"), mm = el("div", "main");
+      mm.append(el("b", null, n), el("span", null, m ? "LINE 暱稱：" + (m.nick || "（沒有）") + "・" + m.status : "還沒登入")); r.append(mm);
+      if (m && m.status !== "管理員") { const x = el("button", "act", "解除"); x.style.color = "var(--red)"; x.onclick = () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }); r.append(x) }
+      else if (!m) r.lastChild.lastChild.style.color = "var(--label3)";
+      g.append(r) }); sb.append(g);
   } else if (v.t === "addNote") { $("st").textContent = "新增公告"; $("ss").textContent = "所有同事打開值班表都會看到";
     const ti = input("text", "標題", 40), bo = input("area", "內容（可不填）", 600), pin = input("checkbox"), pl = el("label", "check"); bo.rows = 5; pl.append(pin, el("span", null, "置頂"));
     const b = el("button", "btn", "發布公告"); b.onclick = () => { if (!ti.value.trim()) { $("ss").textContent = "請填標題"; return } send("addNote", { title: ti.value, body: bo.value, pin: pin.checked }, "公告已發布") };
@@ -206,8 +224,8 @@ function drawSheet() {
     const da = input("date"), tm = input("text", "例：18:30–21:00 或 整天", 20), na = input("text", "活動名稱", 40), pl = input("text", "例：漢來海港 巨蛋店", 80), mp = input("url", "貼 Google 地圖連結（不填會自動用地點搜尋）", 300), de = input("area", "活動內容、要帶什麼、注意事項（可不填）", 600); de.rows = 4;
     const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, map: mp.value.trim(), desc: de.value }, "活動已新增") };
     sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
-  } else if (v.t === "del") { $("st").textContent = "確定刪除？"; $("ss").textContent = "「" + v.name + "」刪掉後同事就看不到了";
-    const b = el("button", "btn red", "刪除"); b.onclick = () => send(v.kind, { id: v.id }, "已刪除"); sb.append(b);
+  } else if (v.t === "del") { const un = v.kind === "unbind"; $("st").textContent = un ? "確定解除？" : "確定刪除？"; $("ss").textContent = "「" + v.name + "」" + (v.word || "刪掉後就看不到了");
+    const b = el("button", "btn red", un ? "解除綁定" : "刪除"); b.onclick = () => send(v.kind, un ? { sub: v.sub } : { id: v.id }, un ? "已解除" : "已刪除"); sb.append(b);
   } else if (v.t === "take") { $("st").textContent = "接下這一班"; $("ss").textContent = "確定後 " + v.c.from + " 的這班就改成你值";
     const g = el("div", "group"); g.append(shiftRow(v.c.k)); sb.append(g);
     const b = el("button", "btn", "確定接班"); b.onclick = () => send("take", { id: v.c.id }, "已接班"); sb.append(b);
