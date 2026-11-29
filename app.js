@@ -1,5 +1,10 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
+const APP_VER = 12;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
+async function checkVersion() {
+  try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
+    if (j.v > APP_VER && !view && sessionStorage.getItem("dutyVerTried") !== String(j.v)) { sessionStorage.setItem("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } } catch (e) { }
+}
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
 const WD = "日一二三四五六", DAY = 864e5, LIMIT = 3;
 let S = null, me = "", ym = "", view = null, filter = "all", busy = false, skew = 0;
@@ -231,11 +236,12 @@ scrim.onclick = close; $("sx").onclick = close;
   try {
     let cached = null; try { cached = JSON.parse(localStorage.getItem("dutyState") || "null") } catch (e) { }
     if (cached && cached.me && cached.roster) { apply(cached); document.body.classList.add("stale") }
+    checkVersion();
     liffReady = DEV ? Promise.resolve() : liff.init({ liffId: CFG.liffId });
     liffReady.catch(e => { if (!S) gate("打不開", "請關掉重新點一次連結。（" + (e && e.message || e) + "）") });
     $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
     await api("state"); document.body.classList.remove("stale");
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) api("state") });
-    setInterval(() => { if (!document.hidden && !view && S) api("state") }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && !view) { checkVersion(); api("state") } });
+    setInterval(() => { if (!document.hidden && !view && S) { checkVersion(); api("state") } }, 60000);
   } catch (e) { gate("打不開", "請關掉重新點一次連結。" + (e && e.message ? "（" + e.message + "）" : "")) }
 })();
