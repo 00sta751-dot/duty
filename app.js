@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 14;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 15;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
@@ -34,7 +34,6 @@ const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便",
 /* ---------- 連線 ---------- */
 let toastT = 0;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2600) }
-function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent = title; $("gp").textContent = text || ""; const g = $("gl"); g.replaceChildren(); g.hidden = !list; if (list) list.forEach(x => g.append(x)) }
 /* 登入：第一次用 LINE 的憑證換一張 30 天的通行證存在這支裝置，之後不用每小時重登 */
 let liffReady = null;
 const sess = { get: () => { try { return localStorage.getItem("dutySession") || "" } catch (e) { return "" } }, set: v => { try { v ? localStorage.setItem("dutySession", v) : localStorage.removeItem("dutySession") } catch (e) { } } };
@@ -67,168 +66,222 @@ async function api(action, extra) {
   } catch (e) { if (S) toast("連線失敗，請再試一次"); else gate("連線失敗", "請關掉重新點一次連結。（" + (e && e.message || e) + "）"); return false }
   finally { busy = false; document.body.classList.remove("busy") }
 }
+/* ---------- 小工具 ---------- */
+const NS = "http://www.w3.org/2000/svg";
+const ICON = {
+  cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  board: '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 16.5h-6l-4.5 4v-4H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8 9h8M8 12.5h5"/>',
+  wish: '<path d="M12 3.5l2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16.5l-5.2 2.9L8 13.6l-4.4-4 5.9-.7z"/>',
+  admin: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.900 1.900 6.500 5.500M16 5.200a3.500 3.500 0 0 1 0 6.600M18.500 14.800c1.700.800 2.700 2.500 3 5.200"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600l1.400 1.400M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>',
+  moon: '<path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/>',
+  chev: '<path d="M9.500 5.500L16 12l-6.500 6.500"/>'
+};
+function icon(name, cls) { const s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ic" + (cls ? " " + cls : "")); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICON[name]; return s }
+const chev = () => icon("chev", "s chev");
+const shiftIcon = s => icon(s === "am" ? "sun" : "moon", s === "am" ? "sun" : "moon");
+const dkey = (d, s) => d + "|" + s;
+const todayStr = () => { const t = new Date(now()); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") };
+const mdw = date => { const k = date + "|am", p = parts(k); return p.m + " 月 " + p.d + " 日 " + wk(k) };
+const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch (e) { } } };
+let tab = "roster", mode = "cal", selDay = "", nextOpen = false, glance = new URLSearchParams(location.search).get("g") === "month" ? "month" : "table";
+function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent = title; $("gp").textContent = text || ""; const g = $("gl"), b = $("gb"); g.replaceChildren(); b.replaceChildren(); g.hidden = b.hidden = true;
+  (list || []).forEach(x => { if (x.classList.contains("btns")) { b.hidden = false; [...x.children].forEach(c => b.append(c)) } else { g.hidden = false; g.append(x) } }) }
+
 function apply(j) {
   if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } S = null }
   if (j.need === "claim") {
-    const rows = j.names.map(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); r.append(m, el("span", "chev", "›")); r.onclick = () => { const y = el("button", "btn", "對，我是" + n), x = el("button", "btn red", "選錯了，重選"); y.onclick = () => api("claim", { name: n }); x.onclick = () => apply(j);
-        const w = el("div", "btns"); w.append(x, y); gate("確定你是「" + n + "」？", "選了之後要改，得找澤君處理。", [w]) }; return r });
+    const rows = j.names.map(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); r.append(m, chev()); r.onclick = () => { const y = el("button", "btn", "對，我是" + n), x = el("button", "btn gray", "重選"); y.onclick = () => api("claim", { name: n }); x.onclick = () => apply(j);
+        const w = el("div", "btns"); w.append(x, y); gate("你是「" + n + "」？", "選了之後要改，得找澤君處理。", [w]) }; return r });
     gate("你是哪一位？", j.names.length ? "第一次使用，請選自己的名字。選完要等核准才能看班表。" : "班表上的名字都有人選了，請找澤君處理。", rows.length ? rows : null); return;
   }
   if (j.need === "wait") { gate("等待核准", "你選的是「" + j.name + "」。澤君核准後，重新打開這個連結就能使用。"); return }
   S = j; me = j.me; skew = j.now - Date.now(); $("gate").hidden = true;
   try { localStorage.setItem("dutyState", JSON.stringify(j)) } catch (e) { }
   const months = Array.from(new Set(Object.keys(S.roster).map(k => k.slice(0, 7)))).sort();
-  if (!months.includes(ym)) { const t = new Date(now()), cur = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0"); ym = months.includes(cur) ? cur : (months.find(m => m > cur) || months[months.length - 1] || cur) }
+  if (!months.includes(ym)) { const cur = todayStr().slice(0, 7); ym = months.includes(cur) ? cur : (months.find(m => m > cur) || months[months.length - 1] || cur); selDay = "" }
   const mon = $("mon"); mon.replaceChildren(); mon.hidden = months.length < 2;
-  months.forEach(m => { const b = el("button", m === ym ? "on" : "", +m.slice(5) + " 月"); b.onclick = () => { ym = m; close() }; mon.append(b) });
+  months.forEach(m => { const b = el("button", m === ym ? "on" : "", +m.slice(5) + " 月"); b.onclick = () => { ym = m; selDay = ""; close() }; mon.append(b) });
   render();
 }
 
 /* ---------- 畫面 ---------- */
+function row(cls, kids, onTap) { const r = el(onTap ? "button" : "div", "row" + (cls ? " " + cls : "")); kids.forEach(k => k && r.append(k)); if (onTap) r.onclick = onTap; return r }
+function main(title, sub) { const m = el("div", "main"); m.append(el("b", null, title)); if (sub) m.append(el("span", null, sub)); return m }
 function dateBox(k) { const x = el("div", "date"); x.append(el("b", null, String(parts(k).d)), el("small", null, wk(k))); return x }
-function shiftRow(k, right, onTap) {
-  const p = parts(k), r = el(onTap ? "button" : "div", "row"), m = el("div", "main"), who = roster()[k] || "—";
-  m.append(el("b", null, who + (who === me ? "（我）" : "")), el("span", null, hours(k)));
-  r.append(dateBox(k), el("span", "pill " + p.s, sName(p.s)), m); if (right) r.append(right); if (onTap) r.onclick = onTap; return r
-}
-function eventRow(e) { const k = e.date + "|am", p = parts(k), r = el("button", "row"), m = el("div", "main"), x = el("div", "date");
-  x.append(el("b", null, p.m + "/" + p.d), el("small", null, wk(k))); m.append(el("b", null, e.name), el("span", null, [e.time, e.place].filter(Boolean).join("・") || "點進去看內容"));
-  r.append(x, m, el("span", "chev", "›")); r.onclick = () => open({ t: "event", e }); return r }
+function shiftRow(k, right, onTap) { const p = parts(k), who = roster()[k] || "沒排人"; return row("", [dateBox(k), shiftIcon(p.s), main(who + (who === me ? "（我）" : ""), sName(p.s) + " " + hours(k)), right], onTap) }
+function pair(r) { const g = el("div", "pair"), side = (n, k) => { const x = el("div"); x.append(el("b", null, n), el("span", null, full(k))); return x }; g.append(side(r.from, r.a), el("i", null, "⇄"), side(r.to, r.b)); return g }
+function act(txt, fn, red) { const b = el("button", "act" + (red ? " red" : ""), txt); b.onclick = e => { e.stopPropagation(); fn() }; return b }
+function eventRow(e) { const k = e.date + "|am", p = parts(k), x = el("div", "date"); x.append(el("b", null, String(p.d)), el("small", null, p.m + " 月"));
+  return row("", [x, main(e.name, [wk(k), e.time, e.place].filter(Boolean).join("・")), chev()], () => open({ t: "event", e })) }
 function field(label, node) { const f = el("label", "field"); f.append(el("span", null, label), node); return f }
 function input(type, ph, max) { const i = el(type === "area" ? "textarea" : "input"); if (type !== "area") i.type = type; if (ph) i.placeholder = ph; if (max) i.maxLength = max; return i }
-function pair(r) { const g = el("div", "pair"), side = (n, k) => { const x = el("div"); x.append(el("b", null, n), el("span", null, full(k))); return x }; g.append(side(r.from, r.a), el("i", null, "⇄"), side(r.to, r.b)); return g }
+
+function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
+  ["am", "pm"].forEach(s => { const k = dkey(ds, s); if (!R[k]) return; const mineK = R[k] === me, w = waiting(k), who = el("div", "who" + (mineK ? " me" : "")); who.append(el("b", null, R[k] + (mineK ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
+    let right = null; if (w) right = el("span", "status wait", S.covers.some(c => c.state === "open" && c.k === k) ? "徵代班中" : "申請中");
+    else if (mineK) right = act("換班", () => open({ t: "pick", k })); else if (mk.some(m => ok(m, k))) right = act("跟他換", () => open({ t: "offer", k }));
+    out.push(row("shiftrow", [shiftIcon(s), who, right])) });
+  (S.events || []).filter(e => e.date === ds).forEach(e => out.push(row("link", [icon("board", "s"), main(e.name, [e.time, e.place].filter(Boolean).join("・")), chev()], () => open({ t: "event", e }))));
+  if (!out.length) out.push(el("div", "empty", "這天沒有排班")); return out }
+function setTab(t) { tab = t; try { sessionStorage.setItem("dutyTab", t) } catch (e) { } window.scrollTo(0, 0); render() }
+function renderTabs() {
+  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["wish", "許願池", "wish"]]; if (S.admin) defs.push(["admin", "管理", "admin"]);
+  if (!defs.some(d => d[0] === tab)) tab = "roster";
+  const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length + (S.pending || []).length };
+  const t = $("tabs"); t.replaceChildren();
+  defs.forEach(([id, name, ic]) => { const b = el("button", tab === id ? "on" : ""); b.append(icon(ic), el("span", null, name)); if (badge[id]) b.append(el("i", null, String(badge[id]))); b.setAttribute("aria-current", tab === id ? "page" : "false"); b.onclick = () => setTab(id); t.append(b); $("p-" + id).hidden = tab !== id });
+  ["roster", "board", "wish", "admin"].forEach(id => { if (!defs.some(d => d[0] === id)) $("p-" + id).hidden = true });
+}
 
 function render() {
   if (!S) return;
-  $("who").textContent = me; $("title").textContent = +ym.slice(5) + " 月值班";
+  renderTabs();
+  const R = roster(), all = ALL(), mk = myKeys(), today = todayStr(), mo = +ym.slice(5), y = +ym.slice(0, 4), nDays = new Date(y, mo, 0).getDate();
+  const evOn = d => (S.events || []).filter(e => e.date === d);
+  $("title").textContent = mo + " 月"; $("sub").textContent = me + "・這個月 " + mk.length + " 班";
+  if (!selDay || selDay.slice(0, 7) !== ym) { const fut = mk.find(k => k.slice(0, 10) >= today); selDay = today.slice(0, 7) === ym ? today : fut ? fut.slice(0, 10) : ym + "-01" }
+
+  // 等你核准
   const pend = $("pend"); pend.replaceChildren(); const pl = S.pending || []; $("pendSec").hidden = !pl.length;
-  pl.forEach(p => { const c = el("div", "row"), m = el("div", "main"), y = el("button", "act", "核准"), n = el("button", "act", "退回"); n.style.color = "var(--red)";
-    m.append(el("b", null, p.name), el("span", null, "LINE 暱稱：" + (p.nick || "（沒有）"))); y.onclick = () => api("approve", { sub: p.sub }); n.onclick = () => api("reject", { sub: p.sub }); c.append(m, n, y); pend.append(c) });
+  pl.forEach(p => pend.append(row("", [main(p.name, "LINE 暱稱：" + (p.nick || "沒有")), act("退回", () => api("reject", { sub: p.sub }), true), act("核准", () => api("approve", { sub: p.sub }))])));
 
-  // 公告與活動
-  const adminRow = (txt, v) => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, txt)); m.firstChild.style.color = "var(--blue)"; r.append(m); r.onclick = () => open(v); return r };
+  // 有人想跟你換班
+  const inbox = $("inbox"); inbox.replaceChildren(); const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
+  inc.forEach(r => { const c = el("div", "card"), b = el("div", "btns"), n = el("button", "btn gray", "不方便"), yb = el("button", "btn", "同意換班");
+    yb.onclick = () => api("accept", { id: r.id }).then(k => k && toast("已換班")); n.onclick = () => api("decline", { id: r.id });
+    b.append(n, yb); c.append(pair(r), el("span", "meta", "還剩 " + left(r) + " 天可以回覆"), b); inbox.append(c) });
+
+  // 下一班（點一下展開，看接下來還有哪些班）
+  const nx = $("next"); nx.replaceChildren(); const mineAll = Object.keys(R).filter(k => R[k] === me && k.slice(0, 10) >= today).sort(), upcoming = mineAll[0];
+  const card = el("div", "next"), lab = el("div", "lab"); lab.append(el("span", null, "你的下一班"));
+  if (upcoming) { const p = parts(upcoming), dayDiff = k => Math.round((dateOf(k) - new Date(today.replace(/-/g, "/"))) / DAY), whenTxt = n => n === 0 ? "今天" : n === 1 ? "明天" : n + " 天後";
+    lab.append(el("span", "when", whenTxt(dayDiff(upcoming))));
+    const big = el("div", "big", p.m + " 月 " + p.d + " 日"); big.append(el("small", null, wk(upcoming)));
+    const sh = el("div", "shift"); sh.append(shiftIcon(p.s), el("b", null, sName(p.s)), el("span", null, hours(upcoming)));
+    card.append(lab, big, sh);
+    const rest = mineAll.slice(1);
+    if (rest.length) { const tg = el("button", "more" + (nextOpen ? " on" : "")); tg.append(el("span", null, nextOpen ? "收起" : "之後還有 " + rest.length + " 班"), chev()); tg.setAttribute("aria-expanded", nextOpen ? "true" : "false"); tg.onclick = () => { nextOpen = !nextOpen; render() }; card.append(tg);
+      if (nextOpen) { const ul = el("div", "rest"); rest.forEach(k => { const q = parts(k), r = el("button", "rrow"), w = waiting(k); r.append(el("b", null, q.m + "/" + q.d), el("small", null, wk(k)), shiftIcon(q.s), el("span", null, sName(q.s) + " " + hours(k)), el("i", w ? "wait" : "", w ? "申請中" : whenTxt(dayDiff(k))));
+          r.onclick = () => { ym = k.slice(0, 7); selDay = k.slice(0, 10); render(); $("dayh").scrollIntoView({ block: "center", behavior: "smooth" }) }; ul.append(r) }); card.append(ul) } }
+  } else { card.append(lab, el("div", "big", "沒有排班")); }
+  nx.append(card);
+
+  // 有人在找代班
+  const cv = $("covers"); cv.replaceChildren(); const openC = S.covers.filter(c => c.state === "open" && c.from !== me); $("coverSec").hidden = !openC.length;
+  openC.forEach(c => { const can = canCover(me, c.k); cv.append(shiftRow(c.k, can ? act("我可以", () => open({ t: "take", c })) : el("span", "status", "你同天有班"))) });
+
+  // 月曆／清單
+  const seg = $("viewSeg"); seg.replaceChildren(); [["cal", "月曆"], ["list", "全店清單"]].forEach(([m, n]) => { const b = el("button", mode === m ? "on" : "", n); b.onclick = () => { mode = m; store.set("dutyMode", m); render() }; seg.append(b) });
+  $("calView").hidden = false; $("listView").hidden = false;                    // 手機只顯示清單、電腦只顯示月曆，由樣式決定
+  const days = $("days"); days.replaceChildren(); const lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7; for (let i = 0; i < lead; i++) days.append(el("div"));
+  for (let d = 1; d <= nDays; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp, w = (ma && waiting(ka)) || (mp && waiting(kp));
+    const c = el("button", "dc" + (mine ? " me" : "") + (ds === today ? " today" : "") + (ds === selDay ? " sel" : "") + (dateOf(ka).getDay() === 0 ? " hol" : ""));
+    c.append(el("span", "n", String(d)), el("span", "t" + (w ? " wait" : ""), mine ? (w ? "申請中" : ma && mp ? "早晚" : ma ? "早班" : "晚班") : ""));
+    const nm = el("span", "nms"); [["am", ka], ["pm", kp]].forEach(([s, k]) => { const x = el("span", "nm" + (R[k] === me ? " mine" : "")); const nmv = R[k] || "—"; x.append(shiftIcon(s), el("span", "fn", nmv), el("span", "sn", nmv.length > 2 ? nmv.slice(-2) : nmv)); if (R[k] === me && waiting(k)) x.classList.add("wait"); nm.append(x) }); c.append(nm);
+    if (evOn(ds).length) c.classList.add("evd");   // 有活動：日期變成紅色圓標，不寫字
+    c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無")); c.onclick = () => { selDay = ds; render() }; days.append(c) }
+
+  // 選到的那一天
+  const dh = $("dayh"); dh.replaceChildren(); dh.append(el("b", null, mdw(selDay)), el("span", null, selDay === today ? "今天" : ""));
+  const dd = $("dayd"); dd.replaceChildren(); dayRows(selDay).forEach(r => dd.append(r));
+
+  // 全店班表（手機）：整個月一個畫面看完。glance＝"table" 兩欄對照表；"month" 月曆格
+  const lv = $("listView"); lv.replaceChildren(); lv.className = "group glance " + glance;
+  const short = n => n ? (n.length > 2 ? n.slice(-2) : n) : "—";
+  const cellOf = (ds, k, full) => { const x = el("span", "p" + (R[k] === me ? " me" : "") + (R[k] === me && waiting(k) ? " wait" : ""), full ? (R[k] || "—") : short(R[k])); return x };
+  if (glance === "table") { const half = Math.ceil(nDays / 2);
+    [[1, half], [half + 1, nDays]].forEach(([from, to]) => { const col = el("div", "gcol"), hd = el("div", "grow h"), ha = el("span"), hp = el("span"); ha.append(shiftIcon("am")); hp.append(shiftIcon("pm")); hd.append(el("span"), ha, hp); col.append(hd);
+      for (let d = from; d <= to; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), wdn = dateOf(ka).getDay(), r = el("button", "grow" + (ds === today ? " today" : "") + (wdn === 0 ? " hol" : "")), dc = el("span", "d"); dc.append(el("b", null, String(d)), el("small", null, WD[wdn])); if (evOn(ds).length) dc.append(el("i", "ev"));
+        r.append(dc, cellOf(ds, ka, true), cellOf(ds, kp, true)); r.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無")); r.onclick = () => open({ t: "day", ds }); col.append(r) }
+      lv.append(col) });
+  } else { const wkr = el("div", "gwk"); "一二三四五六日".split("").forEach(c => wkr.append(el("span", null, c))); lv.append(wkr); const g = el("div", "gdays"); for (let i = 0; i < lead; i++) g.append(el("span"));
+    for (let d = 1; d <= nDays; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), wdn = dateOf(ka).getDay(), c = el("button", "gc" + (ds === today ? " today" : "") + (wdn === 0 ? " hol" : ""));
+      const n = el("b", null, String(d)); c.append(n, cellOf(ds, ka), cellOf(ds, kp)); if (evOn(ds).length) c.append(el("i", "ev")); c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無")); c.onclick = () => open({ t: "day", ds }); g.append(c) }
+    lv.append(g) }
+
+  // 換班紀錄
+  const log = $("log"); log.replaceChildren(); const inM = k => k.slice(0, 7) === ym;
+  const hist = S.reqs.filter(r => inM(r.a) && r.state !== "cancel" && (r.from === me || r.to === me || r.state === "ok")).slice().reverse();
+  const chist = S.covers.filter(c => inM(c.k) && c.state !== "cancel" && (c.from === me || c.by === me || c.state === "taken")).slice().reverse();
+  $("logSecMine").hidden = !hist.length && !chist.length;
+  chist.forEach(c => log.append(row("", [main(c.from + " 找代班", full(c.k) + (c.by ? "，" + c.by + " 接手" : "")), c.state === "open" && c.from === me ? act("撤回", () => api("unpost", { id: c.id }), true) : el("span", "status " + (c.state === "taken" ? "ok" : c.state === "open" ? "wait" : "expired"), LABEL[c.state] || c.state)])));
+  hist.forEach(r => { const m = el("div", "main"); m.append(pair(r)); log.append(row("", [m, r.state === "wait" && r.from === me ? act("撤回", () => api("withdraw", { id: r.id }), true) : el("span", "status " + r.state, LABEL[r.state] || r.state)])) });
+
+  // 公告
   const nb = $("notes"); nb.replaceChildren(); const notes = (S.notes || []).slice().sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || (+b.id) - (+a.id));
-  $("noteSec").hidden = !notes.length && !S.admin;
-  notes.forEach(n => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, n.title)); if (n.pin) h.append(el("span", "pill am", "置頂"));
-    if (S.admin) { const x = el("button", "act", "刪除"); x.style.color = "var(--red)"; x.onclick = () => open({ t: "del", kind: "delNote", id: n.id, name: n.title }); h.append(x) }
+  notes.forEach(n => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, n.title)); if (n.pin) h.append(el("span", "pin", "置頂")); if (S.admin) h.append(act("刪除", () => open({ t: "del", kind: "delNote", id: n.id, name: n.title }), true));
     d.append(h, el("small", null, n.date + "・" + n.by)); if (n.body) d.append(el("p", null, n.body)); nb.append(d) });
-  if (S.admin) nb.append(adminRow("＋ 新增公告", { t: "addNote" }));
-  const eb = $("events"); eb.replaceChildren(); const t0 = new Date(now()), today = t0.getFullYear() + "-" + String(t0.getMonth() + 1).padStart(2, "0") + "-" + String(t0.getDate()).padStart(2, "0");
-  const evs = (S.events || []).filter(e => e.date >= today).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).slice(0, 12);
-  $("evSec").hidden = !evs.length && !S.admin;
-  evs.forEach(e => eb.append(eventRow(e)));
-  if (S.admin) eb.append(adminRow("＋ 新增活動", { t: "addEvent" }));
+  if (!notes.length) nb.append(el("div", "empty", "目前沒有公告"));
+  const eb = $("events"); eb.replaceChildren(); const evs = (S.events || []).filter(e => e.date >= today).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).slice(0, 20);
+  evs.forEach(e => eb.append(eventRow(e))); if (!evs.length) eb.append(el("div", "empty", "近期沒有活動"));
+  $("addNoteBtn").hidden = $("addEventBtn").hidden = !S.admin; $("addNoteBtn").onclick = () => open({ t: "addNote" }); $("addEventBtn").onclick = () => open({ t: "addEvent" });
 
-  const wp = $("wish"); wp.replaceChildren(); wp.append(adminRow("＋ 我要許願", { t: "addWish" }));
-  if (S.admin) wp.append(adminRow("看大家許了什麼（" + (S.wishes || []).length + "）", { t: "wishes" }));
-  const lg = $("adminLog"); lg.replaceChildren(); $("logSec").hidden = !S.admin;
+  // 許願池
+  $("wishBtn").onclick = () => open({ t: "addWish" }); $("wishSec").hidden = !S.admin;
+  if (S.admin) { const ws = (S.wishes || []).slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
+    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true)); d.append(h, el("small", null, w.at), el("p", null, w.text)); wl.append(d) });
+    if (!ws.length) wl.append(el("div", "empty", "還沒有人許願")) }
+
+  // 管理
+  const lg = $("adminLog"); lg.replaceChildren();
   if (S.admin) { const bound = (S.members || []).filter(m => m.status === "已核准" || m.status === "管理員").length;
-    lg.append(adminRow("成員名單（已綁定 " + bound + "／" + (S.names || []).length + "）", { t: "members" }), adminRow("查看操作紀錄", { t: "log" })) }
-
-  const inbox = $("inbox"); inbox.replaceChildren();
-  const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
-  inc.forEach(r => { const c = el("div", "group reqcard"), b = el("div", "btns"), n = el("button", "btn red", "不方便"), y = el("button", "btn", "同意換班");
-    y.onclick = () => api("accept", { id: r.id }).then(k => k && toast("已換班")); n.onclick = () => api("decline", { id: r.id });
-    b.append(n, y); c.append(pair(r), el("span", "status wait", "還剩 " + left(r) + " 天可以回覆"), b); inbox.append(c) });
-
-  const cv = $("covers"); cv.replaceChildren();
-  const openC = S.covers.filter(c => c.state === "open" && c.from !== me); $("coverSec").hidden = !openC.length;
-  openC.forEach(c => { const can = canCover(me, c.k); cv.append(shiftRow(c.k, el("span", can ? "act" : "status", can ? "接這班" : "同天已有班"), can ? () => open({ t: "take", c }) : null)) });
-
-  const mine = $("mine"); mine.replaceChildren(); const mk = myKeys();
-  if (!mk.length) mine.append(el("div", "empty", "這個月沒有排到值班。"));
-  mk.forEach(k => { const w = waiting(k), oc = S.covers.some(c => c.state === "open" && c.k === k); mine.append(shiftRow(k, el("span", w ? "status wait" : "act", oc ? "徵代班中" : w ? "申請中" : "換班"), w ? null : () => open({ t: "pick", k }))) });
-
-  const days = $("days"); days.replaceChildren(); const y = +ym.slice(0, 4), mo = +ym.slice(5), n = new Date(y, mo, 0).getDate();
-  const lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7; for (let i = 0; i < lead; i++) days.append(el("div"));
-  for (let d = 1; d <= n; d++) { const ka = key(d, "am"), c = el("button", "dc" + (isSun(ka) ? " sun" : "")); c.append(el("span", "n", String(d)));
-    if ((S.events || []).some(e => e.date === ka.slice(0, 10))) c.classList.add("has");
-    ["am", "pm"].forEach(s => { const k = key(d, s), who = roster()[k] || ""; c.append(el("span", "nm " + (who === me ? "me" : s) + (waiting(k) ? " wait" : ""), who ? who.slice(-2) : "—")) });
-    c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (roster()[ka] || "無") + "，晚班 " + (roster()[key(d, "pm")] || "無")); c.onclick = () => open({ t: "day", d }); days.append(c) }
-
-  const log = $("log"); log.replaceChildren(); const inMonth = k => k.slice(0, 7) === ym;
-  const hist = S.reqs.filter(r => inMonth(r.a) && r.state !== "cancel" && (r.from === me || r.to === me || r.state === "ok")).slice().reverse();
-  const chist = S.covers.filter(c => inMonth(c.k) && c.state !== "cancel" && (c.from === me || c.by === me || c.state === "taken")).slice().reverse();
-  if (!hist.length && !chist.length) log.append(el("div", "empty", "還沒有紀錄。"));
-  chist.forEach(c => { const r = el("div", "row"), m = el("div", "main"); m.append(el("b", null, c.from + " 徵代班"), el("span", null, full(c.k) + (c.by ? "，" + c.by + " 接手" : ""))); r.append(m);
-    if (c.state === "open" && c.from === me) { const x = el("button", "act", "撤回"); x.onclick = () => api("unpost", { id: c.id }); r.append(x) }
-    else r.append(el("span", "status " + (c.state === "taken" ? "ok" : c.state === "open" ? "wait" : "expired"), LABEL[c.state] || c.state)); log.append(r) });
-  hist.forEach(r => { const c = el("div", "row"), m = el("div", "main"); m.append(pair(r)); c.append(m);
-    if (r.state === "wait" && r.from === me) { const x = el("button", "act", "撤回"); x.onclick = () => api("withdraw", { id: r.id }); c.append(x) }
-    else c.append(el("span", "status " + r.state, LABEL[r.state] || r.state)); log.append(c) });
+    lg.append(row("", [icon("admin"), main("成員名單", "已綁定 " + bound + "／" + (S.names || []).length + " 人"), chev()], () => open({ t: "members" })), row("", [icon("board"), main("操作紀錄", "誰在什麼時候做了什麼"), chev()], () => open({ t: "log" }))) }
   if (view) drawSheet();
 }
 
 function drawSheet() {
-  const sb = $("sb"); sb.replaceChildren(); const v = view, R = roster();
-  if (v.t === "day") { const ka = key(v.d, "am"); $("st").textContent = +ym.slice(5) + " 月 " + v.d + " 日 " + wk(ka); $("ss").textContent = "點別人的班，可以拿自己的班跟他換";
-    const g = el("div", "group");
-    ["am", "pm"].forEach(s => { const k = key(v.d, s); if (!R[k]) return;
-      if (R[k] === me) g.append(shiftRow(k, el("span", waiting(k) ? "status wait" : "act", waiting(k) ? "申請中" : "換班"), waiting(k) ? null : () => open({ t: "pick", k })));
-      else { const can = myKeys().some(m => ok(m, k)); g.append(shiftRow(k, el("span", can ? "act" : "status", can ? "跟他換" : waiting(k) ? "申請中" : ""), can ? () => open({ t: "offer", k }) : null)) } });
-    if (!g.children.length) g.append(el("div", "empty", "這天沒有排班。"));
-    const de = (S.events || []).filter(e => e.date === ka.slice(0, 10)); if (de.length) { const eg = el("div", "group"); de.forEach(e => eg.append(eventRow(e))); sb.append(eg) }
-    sb.append(g);
-  } else if (v.t === "pick") { $("st").textContent = "想換到哪一班"; $("ss").textContent = "換掉 " + full(v.k);
+  const sb = $("sb"); sb.replaceChildren(); const v = view, R = roster(), head = (t, s) => { $("st").textContent = t; $("ss").textContent = s || "" };
+  if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : "點名字旁邊的按鈕就能換班"); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
+  } else if (v.t === "pick") { head("想換到哪一班", "要換掉的是 " + full(v.k));
     const seg = el("div", "seg"); [["all", "全部"], ["am", "早班"], ["pm", "晚班"]].forEach(([f, n]) => { const b = el("button", filter === f ? "on" : "", n); b.onclick = () => { filter = f; drawSheet() }; seg.append(b) }); sb.append(seg);
-    const cg = el("div", "group"), cr = el("button", "row"), cm = el("div", "main"); cm.append(el("b", null, "找人代班"), el("span", null, "不指定對象，把這班丟出來，誰有空誰接"));
-    cr.append(cm, el("span", "chev", "›")); cr.onclick = () => open({ t: "post", k: v.k }); cg.append(cr); sb.append(cg);
+    const cg = el("div", "group"); cg.append(row("link", [main("找人代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k }))); sb.append(cg);
     const list = ALL().filter(k => ok(v.k, k) && (filter === "all" || parts(k).s === filter)), g = el("div", "group");
-    if (!list.length) g.append(el("div", "empty", "沒有可以換的班。"));
-    list.forEach(k => g.append(shiftRow(k, el("span", "chev", "›"), () => open({ t: "confirm", a: v.k, b: k })))); sb.append(g);
-  } else if (v.t === "offer") { $("st").textContent = "拿哪一班跟他換"; $("ss").textContent = "想要 " + R[v.k] + " 的 " + full(v.k);
-    const g = el("div", "group"), list = myKeys().filter(m => ok(m, v.k)); if (!list.length) g.append(el("div", "empty", "沒有可以拿來換的班。"));
-    list.forEach(m => g.append(shiftRow(m, el("span", "chev", "›"), () => open({ t: "confirm", a: m, b: v.k })))); sb.append(g);
-  } else if (v.t === "confirm") { $("st").textContent = "送出換班申請"; $("ss").textContent = R[v.b] + " 同意後，班表會自動更新";
-    const g = el("div", "group reqcard"); g.append(pair({ from: me, a: v.a, to: R[v.b], b: v.b })); sb.append(g);
+    if (!list.length) g.append(el("div", "empty", "沒有可以換的班"));
+    list.forEach(k => g.append(shiftRow(k, chev(), () => open({ t: "confirm", a: v.k, b: k })))); sb.append(g);
+  } else if (v.t === "offer") { head("拿哪一班跟他換", "想要 " + R[v.k] + " 的 " + full(v.k));
+    const g = el("div", "group"), list = myKeys().filter(m => ok(m, v.k)); if (!list.length) g.append(el("div", "empty", "沒有可以拿來換的班"));
+    list.forEach(m => g.append(shiftRow(m, chev(), () => open({ t: "confirm", a: m, b: v.k })))); sb.append(g);
+  } else if (v.t === "confirm") { head("送出換班申請", R[v.b] + " 同意後，班表會自動更新");
+    const g = el("div", "card"); g.append(pair({ from: me, a: v.a, to: R[v.b], b: v.b })); sb.append(g);
     const b = el("button", "btn", "送出申請"); b.onclick = () => send("request", { a: v.a, b: v.b }, "已送出，等 " + R[v.b] + " 回覆"); sb.append(b);
-  } else if (v.t === "post") { $("st").textContent = "找人代班"; $("ss").textContent = "有人接手後班表會自動更新，3 天沒人接自動取消";
+  } else if (v.t === "post") { head("找人代班", "有人接手後班表會自動更新，3 天沒人接自動取消");
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
-    const b = el("button", "btn", "送出徵求"); b.onclick = () => send("post", { k: v.k }, "已送出徵求"); sb.append(b);
-  } else if (v.t === "log") { $("st").textContent = "操作紀錄"; $("ss").textContent = "最新的在最上面，只有你看得到";
-    const g = el("div", "group"); sb.append(g);
-    if (!v.rows) { g.append(el("div", "empty", "讀取中…")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
-    else if (!v.rows.length) g.append(el("div", "empty", "還沒有紀錄。"));
-    else v.rows.forEach(r => { const row = el("div", "row"), m = el("div", "main"); m.append(el("b", null, r[1] + "　" + r[3]), el("span", null, r[0])); row.append(m); g.append(row) });
-  } else if (v.t === "addWish") { $("st").textContent = "許願池"; $("ss").textContent = "想要什麼福利、活動、設備都可以寫。只有澤君看得到";
-    const tx = input("area", "例：想要每月一次下午茶、想辦員工旅遊、店裡想要一台咖啡機…", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名（連澤君也不會知道是誰寫的）"));
-    const b = el("button", "btn", "送出願望"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } send("addWish", { text: tx.value, anon: an.checked }, "收到你的願望了") };
-    sb.append(field("我的願望", tx), al, b);
-  } else if (v.t === "wishes") { const ws = (S.wishes || []).slice().reverse(); $("st").textContent = "大家的願望"; $("ss").textContent = "共 " + ws.length + " 則，只有你看得到";
-    const g = el("div", "group"); if (!ws.length) g.append(el("div", "empty", "還沒有人許願。"));
-    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by)); const x = el("button", "act", "刪除"); x.style.color = "var(--red)"; x.onclick = () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }); h.append(x);
-      d.append(h, el("small", null, w.at), el("p", null, w.text)); g.append(d) }); sb.append(g);
-  } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; $("st").textContent = "成員名單"; $("ss").textContent = "名字對應的是哪個 LINE 帳號。綁錯或離職可以解除";
-    const g = el("div", "group");
-    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), r = el("div", "row"), mm = el("div", "main");
-      mm.append(el("b", null, n), el("span", null, m ? "LINE 暱稱：" + (m.nick || "（沒有）") + "・" + m.status : "還沒登入")); r.append(mm);
-      if (m && m.status !== "管理員") { const x = el("button", "act", "解除"); x.style.color = "var(--red)"; x.onclick = () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }); r.append(x) }
-      else if (!m) r.lastChild.lastChild.style.color = "var(--label3)";
-      g.append(r) }); sb.append(g);
-  } else if (v.t === "addNote") { $("st").textContent = "新增公告"; $("ss").textContent = "所有同事打開值班表都會看到";
-    const ti = input("text", "標題", 40), bo = input("area", "內容（可不填）", 600), pin = input("checkbox"), pl = el("label", "check"); bo.rows = 5; pl.append(pin, el("span", null, "置頂"));
-    const b = el("button", "btn", "發布公告"); b.onclick = () => { if (!ti.value.trim()) { $("ss").textContent = "請填標題"; return } send("addNote", { title: ti.value, body: bo.value, pin: pin.checked }, "公告已發布") };
-    sb.append(field("標題", ti), field("內容", bo), pl, b);
-  } else if (v.t === "event") { const e = v.e, k = e.date + "|am", p = parts(k); $("st").textContent = e.name; $("ss").textContent = p.y + " 年 " + p.m + " 月 " + p.d + " 日 " + wk(k);
-    const g = el("div", "group"), line = (lab, val) => { const r = el("div", "row"), m = el("div", "main"); m.append(el("span", null, lab), el("b", null, val || "未填")); r.append(m); g.append(r) };
-    line("時間", e.time); line("地點", e.place); sb.append(g);
-    const mapUrl = /^https:\/\//.test(e.map || "") ? e.map : (e.place ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.place.replace(/[（(]/g, " ").replace(/[）)]/g, " ")) : "");
-    if (mapUrl) { const mb = el("a", "btn", "開啟 Google 地圖"); mb.href = mapUrl; mb.target = "_blank"; mb.rel = "noopener"; mb.style.textAlign = "center"; mb.style.textDecoration = "none"; mb.style.display = "block";
-      // 電腦：開新分頁。LINE 裡：LINE 的「用外部瀏覽器開」在不同版本行為不一，改成直接在這個畫面開地圖，按左上角返回就回值班表
-      let inLine = false; try { inLine = !DEV && liff.isInClient() } catch (x) { }
-      if (inLine) { mb.removeAttribute("target"); mb.onclick = () => { mb.textContent = "正在開啟地圖…" } }
-      sb.append(mb) }
-    if (e.desc) { const d = el("div", "group note"); d.append(el("small", null, "活動內容"), el("p", null, e.desc)); sb.append(d) }
-    if (S.admin) { const b = el("button", "btn red", "刪除這個活動"); b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); sb.append(b) }
-  } else if (v.t === "addEvent") { $("st").textContent = "新增活動"; $("ss").textContent = "會出現在近期活動和月曆上";
-    const da = input("date"), tm = input("text", "例：18:30–21:00 或 整天", 20), na = input("text", "活動名稱", 40), pl = input("text", "例：漢來海港 巨蛋店", 80), mp = input("url", "貼 Google 地圖連結（不填會自動用地點搜尋）", 300), de = input("area", "活動內容、要帶什麼、注意事項（可不填）", 600); de.rows = 4;
-    const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, map: mp.value.trim(), desc: de.value }, "活動已新增") };
-    sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
-  } else if (v.t === "del") { const un = v.kind === "unbind"; $("st").textContent = un ? "確定解除？" : "確定刪除？"; $("ss").textContent = "「" + v.name + "」" + (v.word || "刪掉後就看不到了");
-    const b = el("button", "btn red", un ? "解除綁定" : "刪除"); b.onclick = () => send(v.kind, un ? { sub: v.sub } : { id: v.id }, un ? "已解除" : "已刪除"); sb.append(b);
-  } else if (v.t === "take") { $("st").textContent = "接下這一班"; $("ss").textContent = "確定後 " + v.c.from + " 的這班就改成你值";
+    const b = el("button", "btn", "送出"); b.onclick = () => send("post", { k: v.k }, "已送出"); sb.append(b);
+  } else if (v.t === "take") { head("接下這一班", "確定後 " + v.c.from + " 的這班就改成你值");
     const g = el("div", "group"); g.append(shiftRow(v.c.k)); sb.append(g);
     const b = el("button", "btn", "確定接班"); b.onclick = () => send("take", { id: v.c.id }, "已接班"); sb.append(b);
+  } else if (v.t === "event") { const e = v.e; head(e.name, mdw(e.date));
+    const g = el("div", "group"); g.append(row("", [main(e.time || "未填", "時間")]), row("", [main(e.place || "未填", "地點")])); sb.append(g);
+    const mapUrl = /^https:\/\//.test(e.map || "") ? e.map : (e.place ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.place.replace(/[（(]/g, " ").replace(/[）)]/g, " ")) : "");
+    if (mapUrl) { const mb = el("a", "btn gray", "開啟 Google 地圖"); mb.href = mapUrl; mb.target = "_blank"; mb.rel = "noopener";
+      let inLine = false; try { inLine = !DEV && liff.isInClient() } catch (x) { }
+      if (inLine) { mb.removeAttribute("target"); mb.onclick = () => { mb.textContent = "正在開啟地圖" } } sb.append(mb) }
+    if (e.desc) { const d = el("div", "group"), n = el("div", "note"); n.append(el("small", null, "活動內容"), el("p", null, e.desc)); d.append(n); sb.append(d) }
+    if (S.admin) { const b = el("button", "btn red", "刪除這個活動"); b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); sb.append(b) }
+  } else if (v.t === "addNote") { head("新增公告", "所有同事打開值班表都會看到");
+    const ti = input("text", "標題", 40), bo = input("area", "內容，可不填", 600), pin = input("checkbox"), pl = el("label", "check"); bo.rows = 5; pl.append(pin, el("span", null, "置頂"));
+    const b = el("button", "btn", "發布"); b.onclick = () => { if (!ti.value.trim()) { $("ss").textContent = "請填標題"; return } send("addNote", { title: ti.value, body: bo.value, pin: pin.checked }, "公告已發布") };
+    sb.append(field("標題", ti), field("內容", bo), pl, b);
+  } else if (v.t === "addEvent") { head("新增活動", "會出現在近期活動和月曆上");
+    const da = input("date"), tm = input("text", "例：18:30–21:00 或 整天", 20), na = input("text", "活動名稱", 40), pl = input("text", "例：漢來海港 巨蛋店", 80), mp = input("url", "貼上連結，不填會用地點自動搜尋", 300), de = input("area", "要帶什麼、注意事項，可不填", 600); de.rows = 4;
+    const b = el("button", "btn", "新增"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, map: mp.value.trim(), desc: de.value }, "活動已新增") };
+    sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
+  } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
+    const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰"));
+    const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } send("addWish", { text: tx.value, anon: an.checked }, "收到你的願望了") };
+    sb.append(field("我的願望", tx), al, b);
+  } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
+    const g = el("div", "group");
+    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"); g.append(row("", [main(n, m ? "LINE 暱稱：" + (m.nick || "沒有") + (m.status === "管理員" ? "・管理員" : m.status === "待核准" ? "・待核准" : "") : "還沒登入"), m && m.status !== "管理員" ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
+    sb.append(g);
+  } else if (v.t === "log") { head("操作紀錄", "最新的在最上面，只有你看得到");
+    const g = el("div", "group"); sb.append(g);
+    if (!v.rows) { g.append(el("div", "empty", "讀取中")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
+    else if (!v.rows.length) g.append(el("div", "empty", "還沒有紀錄"));
+    else v.rows.forEach(r => g.append(row("", [main(r[1] + "　" + r[3], r[0])])));
+  } else if (v.t === "del") { const un = v.kind === "unbind"; head(un ? "確定解除？" : "確定刪除？", "「" + v.name + "」" + (v.word || "刪掉後就看不到了"));
+    const b = el("button", "btn red", un ? "解除綁定" : "刪除"); b.onclick = () => send(v.kind, un ? { sub: v.sub } : { id: v.id }, un ? "已解除" : "已刪除"); sb.append(b);
   }
   sb.scrollTop = 0;
 }
@@ -237,6 +290,7 @@ const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }
 function close() { view = null; sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render() }
 scrim.onclick = close; $("sx").onclick = close;
+try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
 
 /* 面板可以往下拖：跟著手指走，放手時看速度與位置決定關閉或彈回；往上拉有阻力 */
 (() => { const g = $("grab"); let y0 = 0, hist = [], on = false;
