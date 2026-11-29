@@ -364,6 +364,62 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 }
 @media (prefers-reduced-motion:reduce){ .sheet,.scrim,.btn,.act{transition:opacity .2s ease} .sheet{transform:none;opacity:0;pointer-events:none} .sheet.on{opacity:1;pointer-events:auto} }
 @media (prefers-reduced-transparency:reduce){ .tabs{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none} }
+
+/* 投票點餐沿用分組清單：內容換行，份數與金額固定對齊，不讓手機橫向捲動。 */
+.community-sheet .btn,#p-community .btn{height:auto;min-height:52px;line-height:1.35;padding:12px 16px;display:flex;align-items:center;justify-content:center;white-space:normal}
+.community-actions{display:flex;flex-wrap:wrap;gap:12px}
+.community-actions>.btn{flex:1;min-width:128px}
+.community-entry .main{min-width:0}
+.community-entry .main b,.community-entry .main span{white-space:normal;overflow-wrap:anywhere}
+.community-item.zero{opacity:.38}
+.community-status{flex:none;font-size:13px;color:var(--label2)}
+.community-fields{display:flex;flex-direction:column;gap:12px;min-width:0}
+.community-option-edit{display:flex;gap:8px;align-items:center}
+.community-option-edit input{min-width:0;flex:1;font:inherit;background:var(--card);color:var(--label);border:0;border-radius:12px;padding:12px;min-height:44px}
+.community-option-edit .btn,.community-item-edit .btn{width:auto;flex:none;padding:8px 12px;min-height:44px}
+.community-item-edit{display:grid;grid-template-columns:minmax(0,1fr) 88px auto;gap:8px;align-items:end}
+.community-sheet .field{min-width:0}
+.community-sheet .btn,.community-sheet .check{min-height:44px}
+.community-sheet .btn:disabled,.community-stepper button:disabled{opacity:.4;cursor:default}
+.community-sheet .x{width:44px;height:44px}
+.community-sheet .sbody{overflow-x:hidden}
+.community-sheet p,.community-sheet b,.community-sheet h3{overflow-wrap:anywhere}
+.community-description{white-space:pre-wrap;margin:0;font-size:16px;line-height:1.5}
+.community-option{padding:12px 16px}
+.community-option+.community-option{border-top:.5px solid var(--sep)}
+.community-option-top{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.community-option-top .check{flex:1;min-width:0;padding:0;overflow-wrap:anywhere}
+.community-option-top .check input{flex:none}
+.community-vote{min-height:44px;text-align:left;flex:1;min-width:0;font-size:17px;overflow-wrap:anywhere;color:var(--accent)}
+.community-vote[aria-pressed="true"]{font-weight:600;background:var(--accent-soft);border-radius:8px;padding:8px}
+.community-vote:disabled{color:var(--label)}
+.community-number{font-size:14px;font-variant-numeric:tabular-nums;flex:none;white-space:nowrap}
+.community-track{height:4px;border-radius:2px;background:var(--fill);margin:8px 0}
+.community-track>div{height:100%;border-radius:2px;background:var(--accent)}
+.community-option .foot{margin:8px 0 0;padding:0}
+.community-select{width:100%;min-height:48px;background:var(--card);color:var(--label);font:inherit;font-size:17px;border:0;border-radius:12px;padding:12px}
+.community-stepper{display:flex;align-items:center;flex:none;gap:4px;font-variant-numeric:tabular-nums}
+.community-stepper button{width:44px;height:44px;background:var(--fill);border-radius:12px;color:var(--accent);font-size:22px}
+.community-stepper output{width:24px;text-align:center;font-size:17px}
+.community-item .main{min-width:0}
+.community-item .main b{white-space:normal;overflow-wrap:anywhere}
+.community-total{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;margin:0}
+.community-heading{font-size:17px;margin:4px 0 0;font-weight:600}
+.community-person{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:14px 16px}
+.community-person+.community-person{border-top:.5px solid var(--sep)}
+.community-person p{font-size:15px;line-height:1.5;margin:4px 0 0;white-space:pre-wrap}
+.community-note{color:var(--label2)}
+.community-money{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px;font-variant-numeric:tabular-nums}
+.community-sheet button:active{opacity:.65}
+.community-sheet button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (min-width:960px){
+  #p-community{max-width:880px;margin:0}
+  .sheet.community-sheet{width:min(760px,calc(100vw - 64px))}
+  .community-actions{max-width:440px}
+  .community-sheet .sbody{padding:8px 24px 24px}
+  .community-person{grid-template-columns:minmax(0,1fr) minmax(180px,auto);gap:24px}
+  .community-money{justify-content:flex-end}
+}
 </style></head><body>
 <div class="app">
   <!-- 班表 -->
@@ -392,6 +448,13 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
     <section class="sec"><h2><span>公告</span><button id="addNoteBtn" type="button" hidden>新增</button></h2><div id="notes" class="group"></div></section>
     <section class="sec"><h2><span>近期活動</span><button id="addEventBtn" type="button" hidden>新增</button></h2><div id="events" class="group"></div></section>
   </div>
+  <!-- 投票與點餐 -->
+  <div class="page" id="p-community" hidden>
+    <div class="head"><div><h1>投票點餐</h1></div></div>
+    <div id="communityCreate" class="community-actions"></div>
+    <section class="sec"><h2>進行中</h2><div id="communityList" class="group"></div></section>
+    <section class="sec"><button id="communityToggle" class="fold" type="button" hidden></button><div id="communityPast" class="group" hidden></div></section>
+  </div>
   <!-- 許願池 -->
   <div class="page" id="p-wish" hidden>
     <div class="head"><div><h1>許願池</h1></div></div>
@@ -416,6 +479,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=27"></script>
-<script src="app.js?v=27"></script>
+<script src="config.js?v=28"></script>
+<script src="app.js?v=28"></script>
 </body></html>

@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 27;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 28;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -79,6 +79,8 @@ async function api(action, extra) {
 /* ---------- 小工具 ---------- */
 const NS = "http://www.w3.org/2000/svg";
 const ICON = {
+  poll: '<path d="M5 20V10h4v10M10 20V4h4v16M15 20v-7h4v7M3 20h18"/>',
+  meal: '<path d="M5 3v6M8 3v6M11 3v6M5 7h6M8 9v12M19 3c-3 2-4 7-1 9h1M19 3v18"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   board: '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 16.5h-6l-4.5 4v-4H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M8 9h8M8 12.5h5"/>',
   wish: '<path d="M12 3.5l2.5 5.4 5.9.7-4.4 4 1.2 5.8L12 16.5l-5.2 2.9L8 13.6l-4.4-4 5.9-.7z"/>',
@@ -100,7 +102,7 @@ function gate(title, text, list) { $("gate").hidden = false; $("gt").textContent
 
 /* 存在手機裡的那一份只留班表、公告、活動、換班狀態：願望、成員名單、紀錄、通行證一律不存，換人用同一支手機也看不到上一位的 */
 function publicCache(j) { return { me: j.me, roster: j.roster, reqs: j.reqs || [], covers: j.covers || [], notes: j.notes || [], events: j.events || [], now: j.now, admin: false, editor: false, myWishes: [] } }
-function wipePrivate() { ["wishList", "myWish", "pend", "adminLog", "sb"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["wishList", "myWish", "pend", "adminLog", "sb", "communityList", "communityPast", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function apply(j) {
   if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } S = null; view = null; wipePrivate() }
   if (j.need === "claim") {
@@ -140,12 +142,13 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   return out }
 function setTab(t) { tab = t; try { sessionStorage.setItem("dutyTab", t) } catch (e) { } window.scrollTo(0, 0); render() }
 function renderTabs() {
-  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["wish", "許願池", "wish"]]; if (S.admin) defs.push(["admin", "管理", "admin"]);
+  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["community", "投票點餐", "poll"], ["wish", "許願池", "wish"]]; if (S.admin) defs.push(["admin", "管理", "admin"]);
   if (!defs.some(d => d[0] === tab)) tab = "roster";
   const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length + (S.pending || []).length };
+  badge.community = (S.polls || []).filter(x => !x.closed && !x.voted).length + (S.orders || []).filter(x => !x.closed && !x.ordered).length;
   const t = $("tabs"); t.replaceChildren();
   defs.forEach(([id, name, ic]) => { const b = el("button", tab === id ? "on" : ""); b.append(icon(ic), el("span", null, name)); if (badge[id]) b.append(el("i", null, String(badge[id]))); b.setAttribute("aria-current", tab === id ? "page" : "false"); b.onclick = () => setTab(id); t.append(b); $("p-" + id).hidden = tab !== id });
-  ["roster", "board", "wish", "admin"].forEach(id => { if (!defs.some(d => d[0] === id)) $("p-" + id).hidden = true });
+  ["roster", "board", "community", "wish", "admin"].forEach(id => { if (!defs.some(d => d[0] === id)) $("p-" + id).hidden = true });
 }
 
 function render() {
@@ -259,11 +262,14 @@ function render() {
   const lg = $("adminLog"); lg.replaceChildren();
   if (S.admin) { const bound = (S.members || []).filter(m => m.status === "已核准" || m.status === "管理員").length;
     lg.append(row("", [icon("admin"), main("成員名單", "已綁定 " + bound + "／" + (S.names || []).length + " 人"), chev()], () => open({ t: "members" })), row("", [icon("board"), main("操作紀錄", "誰在什麼時候做了什麼"), chev()], () => open({ t: "log" }))) }
+  renderCommunity();
   if (view && !FORM[view.t]) drawSheet();                                          // 正在填的表單不重畫，免得背景更新把打到一半的字清掉
 }
 
 function drawSheet() {
   const sb = $("sb"); sb.replaceChildren(); const v = view, R = roster(), head = (t, s) => { $("st").textContent = t; $("ss").textContent = s || "" };
+  sheet.classList.toggle("community-sheet", communityViews.includes(v.t));
+  if (communityViews.includes(v.t)) { drawCommunity(sb, v, head); return }
   if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : "點名字旁邊的按鈕就能換班"); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
   } else if (v.t === "editday") { const k = dkey(v.ds, v.s), cur = R[k] || "", sameDay = R[other(k)]; head(mdw(v.ds), "先選早班或晚班，再點要換成誰。點了就直接改好");
     const seg = el("div", "seg big"); [["am", "早班"], ["pm", "晚班"]].forEach(([x, n]) => { const b = el("button", v.s === x ? "on" : ""), top = el("span", "sl"); top.append(shiftIcon(x), el("span", null, n)); b.append(top, el("b", null, R[dkey(v.ds, x)] || "沒排人")); b.onclick = () => { v.s = x; drawSheet() }; seg.append(b) }); sb.append(seg);
@@ -348,8 +354,195 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
-const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
-const ADD = { addNote: 1, addEvent: 1, addWish: 1 };   // 新增類：同一張表單不管按幾次都帶同一個編號，後端只會新增一筆
+/* ---------- 投票點餐 ---------- */
+let communityHistory = false;
+const communityViews = ['addPoll', 'addOrder', 'poll', 'order', 'orderEdit', 'copyOrder'];
+function communityTime(x) { return x.closed ? '已截止' : x.until ? new Date(x.until).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' 截止' : '手動截止' }
+function communityButton(text, fn, cls) { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), text); b.onclick = fn; return b }
+function renderCommunity() {
+  const page = $('communityList'); if (!page) return;
+  const create = $('communityCreate'); create.replaceChildren();
+  if (S.editor) create.append(communityButton('發起投票', () => open({ t: 'addPoll' })), communityButton('發起點餐', () => open({ t: 'addOrder' }), 'gray'));
+  const list = (S.polls || []).map(x => ({ x, t: 'poll' })).concat((S.orders || []).map(x => ({ x, t: 'order' })));
+  const live = list.filter(v => !v.x.closed).sort((a, b) => (a.x.until || Infinity) - (b.x.until || Infinity) || b.x.at - a.x.at);
+  const past = list.filter(v => v.x.closed).sort((a, b) => b.x.at - a.x.at);
+  const entry = ({ x, t }) => row('community-entry', [icon(t === 'poll' ? 'poll' : 'meal'), main(x.title, (t === 'poll' ? '投票' : '點餐') + '・' + communityTime(x) + '・' + (t === 'poll' ? x.voters + ' 人已投' : x.count + ' 份')), el('span', 'community-status', x.closed ? '' : (t === 'poll' ? x.voted : x.ordered) ? (t === 'poll' ? '已投' : '已點') : (t === 'poll' ? '還沒投' : '還沒點')), chev()], () => open({ t, id: x.id }));
+  page.replaceChildren(); live.forEach(v => page.append(entry(v)));
+  if (!live.length) page.append(el('div', 'empty', list.length ? '目前沒有進行中的投票或點餐' : '同事發起投票或點餐後，就會出現在這裡'));
+  const history = $('communityPast'), toggle = $('communityToggle'); history.replaceChildren();
+  toggle.hidden = !past.length; toggle.className = 'fold' + (communityHistory ? ' on' : ''); toggle.setAttribute('aria-expanded', String(communityHistory));
+  toggle.replaceChildren(el('span', null, '已結束'), el('small', null, past.length + ' 筆'), chev());
+  toggle.onclick = () => { communityHistory = !communityHistory; renderCommunity() }; history.hidden = !communityHistory;
+  past.forEach(v => history.append(entry(v)));
+}
+function communityInput(type, label, max, value) {
+  const node = input(type, '', max); if (value != null) node.value = value; node.setAttribute('aria-label', label); return node;
+}
+function communityCheck(label, checked) { const node = input('checkbox'), wrap = el('label', 'check'); node.checked = checked; wrap.append(node, el('span', null, label)); return { node, wrap } }
+function communityError(message) { $('ss').textContent = message; toast(message) }
+function communityDeadline(node) {
+  if (!node.value) return '';
+  const t = new Date(node.value).getTime();
+  if (!Number.isFinite(t) || t <= now()) { communityError('截止時間請選未來的時間'); return null } return t;
+}
+function parseMenu(text) {
+  return text.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => {
+    const m = s.match(/^(.+?)(\d+)$/), priced = m && m[1].trim() && !/[.＋+−-]$/.test(m[1].trim());
+    return { name: priced ? m[1].trim() : s, price: priced ? Number(m[2]) : null };
+  });
+}
+async function communitySubmit(action, extra, success, button, destination) {
+  const v = view; if (!v || v.sending) return false; v.sending = true;
+  if (button) { button.disabled = true; button.textContent = '送出中…' }
+  if (ADD[action]) { v.op = v.op || opId(); extra = Object.assign({}, extra, { op: v.op }) }
+  const result = await api(action, extra); v.sending = false;
+  if (view !== v) return result;
+  if (result) {
+    toast(success);
+    if (destination) { view = destination; drawSheet() } else close();
+  } else if (button) { button.disabled = false; button.textContent = '再試一次' }
+  return result;
+}
+function communityManagement(sb, x, poll) {
+  if (!x.manage) return;
+  const actions = el('div', 'community-actions'), suffix = poll ? 'Poll' : 'Order';
+  actions.append(communityButton(x.closed ? '重新開放' : poll ? '截止投票' : '截止收單', () => communitySubmit((x.closed ? 'reopen' : 'close') + suffix, { id: x.id }, x.closed ? '已重新開放，改為手動截止' : '已截止', null, { t: poll ? 'poll' : 'order', id: x.id }), 'gray'));
+  actions.append(communityButton('刪除' + (poll ? '投票' : '點餐'), () => open({ t: 'del', kind: 'del' + suffix, id: x.id, name: x.title }), 'red'));
+  sb.append(actions);
+}
+function orderAmount(line) { return line.total + ' 元' + (line.unpriced ? '＋未定價品項' : '') }
+function orderText(x, colleagues) {
+  const lines = [x.title + (x.shop ? '｜' + x.shop : '')];
+  if (colleagues) {
+    x.lines.forEach(v => lines.push(v.name + '：' + x.items.map((it, i) => v.quantities[i] ? it.name + ' × ' + v.quantities[i] : '').filter(Boolean).join('、') + '；' + orderAmount(v) + '；' + (v.paid ? '已付' : '未付') + (v.note ? '；備註：' + v.note : '')));
+    lines.push('未付：' + (x.lines.filter(v => !v.paid).map(v => v.name).join('、') || '無'));
+    lines.push('已定價合計：' + x.total + ' 元' + (x.unpriced ? '（另有未定價品項）' : ''));
+  } else {
+    x.items.filter(v => v.count).forEach(v => lines.push(v.name + ' × ' + v.count));
+    const notes = x.lines.filter(v => v.note);
+    if (notes.length) { lines.push('備註（各筆訂單）：'); notes.forEach(v => lines.push(x.items.map((it, i) => v.quantities[i] ? it.name + ' × ' + v.quantities[i] : '').filter(Boolean).join('、') + '：' + v.note)) }
+  }
+  lines.push('總份數：' + x.count + ' 份'); return lines.join('\n');
+}
+async function copyOrderText(x, colleagues) {
+  const text = orderText(x, colleagues);
+  try { await navigator.clipboard.writeText(text); toast('已複製') }
+  catch (e) { open({ t: 'copyOrder', text, title: colleagues ? '給同事的對帳文字' : '給店家的訂單文字' }) }
+}
+function drawCommunity(sb, v, head) {
+  if (v.t === 'copyOrder') {
+    head(v.title, '複製沒有成功，請長按下方文字選取並複製');
+    const text = communityInput('area', '訂單文字', null, v.text); text.readOnly = true; text.rows = 12; text.onclick = () => text.select(); sb.append(field('可長按選取', text)); return;
+  }
+  if (v.t === 'addPoll' || v.t === 'addOrder') {
+    const poll = v.t === 'addPoll'; head(poll ? '發起投票' : '發起點餐', poll ? '截止前同事可以改票' : '送出後同事就能點餐');
+    const title = communityInput('text', poll ? '題目' : '標題', 60), desc = communityInput('area', poll ? '說明' : '給大家的備註', 600), until = communityInput('datetime-local', '截止時間'); desc.rows = 3;
+    sb.append(field(poll ? '題目' : '標題', title));
+    let multi, names, options = [], items = [], shop;
+    if (poll) {
+      const group = el('div', 'community-fields');
+      const redraw = () => {
+        group.replaceChildren(); options.forEach((node, i) => { const r = el('div', 'community-option-edit'); node.setAttribute('aria-label', '選項 ' + (i + 1)); node.placeholder = '選項 ' + (i + 1);
+          const remove = communityButton('移除', () => { options.splice(i, 1); redraw() }, 'gray'); remove.disabled = options.length <= 2; remove.setAttribute('aria-label', '移除選項 ' + (i + 1)); r.append(node, remove); group.append(r) });
+        const add = communityButton('增加選項', () => { options.push(communityInput('text', '新選項', 80)); redraw() }, 'gray'); add.disabled = options.length >= 12; group.append(add);
+      };
+      options = [communityInput('text', '選項 1', 80), communityInput('text', '選項 2', 80)]; redraw();
+      multi = communityCheck('可複選', false); names = communityCheck('公開誰投了什麼', true);
+      sb.append(el('p', 'foot', '選項 2–12 個'), group, multi.wrap, names.wrap, el('p', 'foot', '取消公開後，同事之間只看得到票數，看不到誰投什麼。'));
+    } else {
+      shop = communityInput('text', '店家', 80); sb.append(field('店家（可空）', shop));
+      const paste = communityInput('area', '快速貼上品項', 5000); paste.rows = 3; paste.placeholder = '排骨便當 100\n雞腿便當 120\n素食便當';
+      const group = el('div', 'community-fields');
+      const addItem = (name = '', price = '') => { items.push({ name: communityInput('text', '品項名稱', 80, name), price: communityInput('number', '價格', null, price) }); };
+      const redraw = () => {
+        group.replaceChildren(); items.forEach((item, i) => { const r = el('div', 'community-item-edit'); item.price.min = '0'; item.price.max = '1000000'; item.price.step = '1'; item.price.placeholder = '未定價';
+          const remove = communityButton('移除', () => { items.splice(i, 1); redraw() }, 'gray'); remove.disabled = items.length <= 1; remove.setAttribute('aria-label', '移除品項 ' + (i + 1));
+          r.append(field('品項 ' + (i + 1), item.name), field('元（可空）', item.price), remove); group.append(r) });
+        const add = communityButton('增加品項', () => { addItem(); redraw() }, 'gray'); add.disabled = items.length >= 30; group.append(add);
+      };
+      addItem(); redraw();
+      const importButton = communityButton('加入貼上的品項', () => { const parsed = parseMenu(paste.value), existing = items.filter(v => v.name.value.trim() || v.price.value !== '');
+        if (!parsed.length || parsed.length + existing.length > 30) { communityError('請貼上品項，合計最多 30 個'); return }
+        items = existing; parsed.forEach(v => addItem(v.name, v.price == null ? '' : String(v.price))); paste.value = ''; redraw();
+      }, 'gray');
+      sb.append(field('快速貼上（每行一項，行尾數字當價格）', paste), importButton, group);
+    }
+    sb.append(field(poll ? '說明（可空）' : '給大家的備註（可空）', desc), field('截止時間（留空由你手動截止）', until));
+    const submit = communityButton(poll ? '發起投票' : '發起點餐', () => {
+      const end = communityDeadline(until); if (end === null) return;
+      if (!title.value.trim()) { communityError(poll ? '請填投票題目' : '請填點餐標題'); return }
+      const payload = { title: title.value, desc: desc.value, until: end };
+      if (poll) Object.assign(payload, { options: options.map(n => n.value), multi: multi.node.checked, publicNames: names.node.checked });
+      else Object.assign(payload, { shop: shop.value, items: items.map(it => ({ name: it.name.value, price: it.price.value === '' ? null : Number(it.price.value) })) });
+      return communitySubmit(v.t, payload, poll ? '投票已發起' : '點餐已發起', submit);
+    }); sb.append(submit); return;
+  }
+  const poll = v.t === 'poll', x = (poll ? S.polls || [] : S.orders || []).find(x => x.id === v.id);
+  if (!x) { head('這筆已不存在', '請關閉面板，重新選擇'); return }
+  head(x.title, communityTime(x) + '・' + x.by + ' 發起');
+  if (x.desc) sb.append(el('p', 'community-description', x.desc));
+  if (poll) {
+    sb.append(el('p', 'foot', (x.multi ? '複選' : '單選') + '・' + (x.publicNames ? '公開名字' : '不公開名字') + '・' + x.voters + ' 人已投'));
+    if (!x.publicNames && x.voted && !x.closed) sb.append(el('p', 'foot', '你已投過票。重新選擇並送出會取代上次的票；這裡不顯示上次選項。'));
+    const selected = new Set(x.myChoices || []), group = el('div', 'group'), controls = [];
+    x.options.forEach((option, i) => {
+      const block = el('div', 'community-option'), top = el('div', 'community-option-top'), control = x.multi ? input('checkbox') : el('button', 'community-vote', option.label);
+      control.disabled = x.closed; control.setAttribute('aria-label', option.label); control.checked = selected.has(i);
+      if (x.multi) { const label = el('label', 'check'); label.append(control, el('span', null, option.label)); top.append(label); control.onchange = () => control.checked ? selected.add(i) : selected.delete(i) }
+      else { control.setAttribute('aria-pressed', String(selected.has(i))); control.onclick = async () => { if (v.sending) return; controls.forEach(n => n.disabled = true); await communitySubmit('votePoll', { id: x.id, choices: [i] }, '已投票', control, { t: 'poll', id: x.id }); if (view === v) controls.forEach(n => n.disabled = x.closed) }; top.append(control) }
+      controls.push(control); top.append(el('span', 'community-number', option.count + ' 票 · ' + option.percent + '%'));
+      const track = el('div', 'community-track'), fill = el('div'); fill.style.width = option.percent + '%'; track.append(fill); block.append(top, track);
+      if (option.names && option.names.length) block.append(el('p', 'foot', (x.bossOnly ? '只有你看得到：' : '') + option.names.join('、'))); group.append(block);
+    }); sb.append(group);
+    if (x.multi && !x.closed) { const submit = communityButton(x.voted ? '送出改票' : '送出投票', () => { if (!selected.size) { communityError('請至少選一個選項'); return } return communitySubmit('votePoll', { id: x.id, choices: Array.from(selected) }, '已投票', submit, { t: 'poll', id: x.id }) }); sb.append(submit) }
+    if (x.multi) sb.append(el('p', 'foot', '比例以已投人數計算，複選合計可超過 100%'));
+    if (x.manage) sb.append(el('p', 'foot', '還沒投：' + (x.missing.join('、') || '大家都投了')));
+    communityManagement(sb, x, true); return;
+  }
+  if (v.t === 'orderEdit') {
+    const proxy = !!v.proxy;
+    head(proxy ? '代點／改單' : '我的點餐', x.title + '・' + communityTime(x));
+    if ((proxy && !x.manage) || (!proxy && x.closed)) { sb.append(el('p', 'foot', '目前不能修改，請關閉並重新整理')); return }
+    const select = el('select', 'community-select'); select.setAttribute('aria-label', '代點姓名');
+    let target = me; const body = el('div', 'community-fields');
+    if (proxy) { (x.names || []).forEach(name => { const opt = el('option', null, name); opt.value = name; select.append(opt) }); target = (x.names || []).includes(v.name || me) ? v.name || me : (x.names || [])[0]; select.value = target; sb.append(field('幫誰點餐', select)) }
+    const editPerson = () => {
+      target = proxy ? select.value : me; body.replaceChildren(); const old = x.lines.find(v => v.name === target), quantities = x.items.map((it, i) => old ? old.quantities[i] || 0 : 0);
+      const summary = el('p', 'community-total'), update = () => { const total = x.items.reduce((n, it, i) => n + (it.price == null ? 0 : it.price * quantities[i]), 0), unknown = x.items.some((it, i) => it.price == null && quantities[i] > 0); summary.textContent = quantities.reduce((a, b) => a + b, 0) + ' 份 · ' + total + ' 元' + (unknown ? '＋未定價品項' : '') };
+      const group = el('div', 'group'); x.items.forEach((it, i) => {
+        const stepper = el('div', 'community-stepper'), value = el('output', null, String(quantities[i])), minus = el('button', '', '−'), plus = el('button', '', '+');
+        value.setAttribute('aria-live', 'polite'); minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
+        const sync = () => { value.textContent = String(quantities[i]); minus.disabled = quantities[i] === 0; plus.disabled = quantities[i] === 9; update() };
+        minus.onclick = () => { if (quantities[i] > 0) quantities[i]--; sync() }; plus.onclick = () => { if (quantities[i] < 9) quantities[i]++; sync() }; sync(); stepper.append(minus, value, plus);
+        group.append(row('community-item', [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), stepper]));
+      });
+      const note = communityInput('text', '點餐備註', 200, old ? old.note : ''); note.placeholder = '飯少、不要辣';
+      const submit = communityButton('送出點餐', () => communitySubmit(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: target, quantities, note: note.value }, quantities.some(q => q > 0) ? '訂單已更新' : '已取消點餐', submit, { t: 'order', id: x.id }));
+      body.append(group, summary, field('備註（可空）', note), el('p', 'foot', '每項最多 9 份；全部歸零再送出即可取消。改單後需重新確認收錢。'), submit); update();
+    }; select.onchange = editPerson; editPerson(); sb.append(body); return;
+  }
+  if (x.shop) sb.append(el('p', 'foot', '店家：' + x.shop));
+  const actions = el('div', 'community-actions');
+  if (!x.closed) actions.append(communityButton(x.ordered ? '修改我的點餐' : '我要點餐', () => open({ t: 'orderEdit', id: x.id })));
+  if (x.manage) actions.append(communityButton('幫別人代點／改單', () => open({ t: 'orderEdit', id: x.id, proxy: true }), 'gray'));
+  if (actions.children.length) sb.append(actions);
+  sb.append(el('h4', 'community-heading', '目前統計'), el('p', 'community-total', x.count + ' 份 · ' + x.total + ' 元' + (x.unpriced ? '＋未定價品項' : '')));
+  const totals = el('div', 'group'); x.items.forEach(it => totals.append(row('community-item' + (it.count ? '' : ' zero'), [main(it.name, it.price == null ? '價格未定' : it.price + ' 元'), el('b', 'community-number', it.count + ' 份')]))); sb.append(totals);
+  const people = el('div', 'group community-people');
+  x.lines.forEach(line => {
+    const r = el('div', 'community-person'), details = el('div'); details.append(el('b', null, line.name), el('p', null, x.items.map((it, i) => line.quantities[i] ? it.name + ' × ' + line.quantities[i] : '').filter(Boolean).join('、')));
+    if (line.note) details.append(el('p', 'community-note', '備註：' + line.note));
+    const money = el('div', 'community-money'); money.append(el('b', null, orderAmount(line)));
+    if (x.manage) { const paid = communityCheck('已收錢', line.paid); paid.node.onchange = async () => { paid.node.disabled = true; const accepted = await api('payOrder', { id: x.id, name: line.name, paid: paid.node.checked }); if (accepted) toast('收錢紀錄已更新'); else { paid.node.checked = line.paid; paid.node.disabled = false } }; money.append(paid.wrap) }
+    else money.append(el('span', 'foot', line.paid ? '已付' : '未付')); r.append(details, money); people.append(r);
+  });
+  if (!x.lines.length) people.append(el('div', 'empty', '還沒有人點餐')); sb.append(people, el('p', 'foot', '還沒點：' + (x.missing.join('、') || '大家都點了')));
+  if (x.manage) { const copy = el('div', 'community-actions'); copy.append(communityButton('複製給店家的訂單', () => copyOrderText(x, false), 'gray'), communityButton('複製給同事的對帳', () => copyOrderText(x, true), 'gray')); sb.append(copy) }
+  communityManagement(sb, x, false);
+}
+
+const FORM = { addPoll: 1, addOrder: 1, poll: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+const ADD = { addPoll: 1, addOrder: 1, addNote: 1, addEvent: 1, addWish: 1 };   // 新增類：同一張表單不管按幾次都帶同一個編號，後端只會新增一筆
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) { const v0 = view; if (v0 && ADD[action]) { v0.op = v0.op || opId(); extra = Object.assign({}, extra, { op: v0.op }) } const okk = await api(action, extra); if (view === v0 && (okk || !(v0 && FORM[v0.t]))) close(); if (okk) toast(done) }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
