@@ -37,7 +37,8 @@ async function token() {
 }
 function relogin() { idToken = ""; try { liff.logout() } catch (e) { } liff.login({ redirectUri: location.href.split("#")[0] }) }
 async function api(action, extra) {
-  if (busy) return false; busy = true; document.body.classList.add("busy");
+  while (busy) await new Promise(r => setTimeout(r, 150));   // 背景更新中就排隊等，不把使用者的點擊丟掉
+  busy = true; document.body.classList.add("busy");
   try {
     const res = await fetch(CFG.api, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, idToken: await token() }, extra || {})) });
     const j = await res.json();
