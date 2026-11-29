@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 17;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 18;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
@@ -124,7 +124,9 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
     else if (mineK) right = act("換班", () => open({ t: "pick", k })); else if (mk.some(m => ok(m, k))) right = act("跟他換", () => open({ t: "offer", k }));
     out.push(row("shiftrow", [shiftIcon(s), who, right])) });
   (S.events || []).filter(e => e.date === ds).forEach(e => out.push(row("link", [icon("board", "s"), main(e.name, [e.time, e.place].filter(Boolean).join("・")), chev()], () => open({ t: "event", e }))));
-  if (!out.length) out.push(el("div", "empty", "這天沒有排班")); return out }
+  if (!out.length) out.push(el("div", "empty", "這天沒有排班"));
+  if (S.editor) out.push(row("link", [main("直接修改這天的班", "不用對方同意，改了馬上生效"), chev()], () => open({ t: "edit", ds, s: "am" })));
+  return out }
 function setTab(t) { tab = t; try { sessionStorage.setItem("dutyTab", t) } catch (e) { } window.scrollTo(0, 0); render() }
 function renderTabs() {
   const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["wish", "許願池", "wish"]]; if (S.admin) defs.push(["admin", "管理", "admin"]);
@@ -234,6 +236,14 @@ function render() {
 function drawSheet() {
   const sb = $("sb"); sb.replaceChildren(); const v = view, R = roster(), head = (t, s) => { $("st").textContent = t; $("ss").textContent = s || "" };
   if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : "點名字旁邊的按鈕就能換班"); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
+  } else if (v.t === "edit") { const k = dkey(v.ds, v.s), cur = R[k] || ""; head("直接改班", mdw(v.ds) + "・" + sName(v.s) + (cur ? "，現在是 " + cur : "，現在沒排人"));
+    const seg = el("div", "seg"); [["am", "早班"], ["pm", "晚班"]].forEach(([x, n]) => { const b = el("button", v.s === x ? "on" : "", n); b.onclick = () => { v.s = x; drawSheet() }; seg.append(b) }); sb.append(seg);
+    const g = el("div", "group"), sameDay = R[other(k)];
+    (S.names || []).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row("", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班" : ""), isCur || busyDay ? null : chev()], isCur || busyDay ? null : () => open({ t: "editok", ds: v.ds, s: v.s, name: n, cur }))) });
+    sb.append(g);
+  } else if (v.t === "editok") { head("確定修改？", mdw(v.ds) + " " + sName(v.s));
+    const c = el("div", "card"), p = el("div", "pair"), a = el("div"), b2 = el("div"); a.append(el("b", null, v.cur || "沒排人"), el("span", null, "原本")); b2.append(el("b", null, v.name), el("span", null, "改成")); p.append(a, el("i", null, "→"), b2); c.append(p); sb.append(c);
+    const b = el("button", "btn", "確定修改"); b.onclick = () => send("setShift", { k: dkey(v.ds, v.s), name: v.name }, "已改成 " + v.name); sb.append(b);
   } else if (v.t === "pick") { head("想換到哪一班", "要換掉的是 " + full(v.k));
     const seg = el("div", "seg"); [["all", "全部"], ["am", "早班"], ["pm", "晚班"]].forEach(([f, n]) => { const b = el("button", filter === f ? "on" : "", n); b.onclick = () => { filter = f; drawSheet() }; seg.append(b) }); sb.append(seg);
     const cg = el("div", "group"); cg.append(row("link", [main("找人代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k }))); sb.append(cg);
@@ -274,8 +284,14 @@ function drawSheet() {
     sb.append(field("我的願望", tx), al, b);
   } else if (v.t === "members") { const ms = S.members || [], names = S.names || []; head("成員名單", "名字綁的是哪個 LINE 帳號。綁錯或離職可以解除");
     const g = el("div", "group");
-    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"); g.append(row("", [main(n, m ? "LINE 暱稱：" + (m.nick || "沒有") + (m.status === "管理員" ? "・管理員" : m.status === "待核准" ? "・待核准" : "") : "還沒登入"), m && m.status !== "管理員" ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
+    const staff = S.staff || [];
+    names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), st = staff.indexOf(n) >= 0;
+      g.append(row("", [main(n + (st ? "・可排班" : ""), m ? "LINE 暱稱：" + (m.nick || "沒有") + (m.status === "管理員" ? "・管理員" : m.status === "待核准" ? "・待核准" : "") : "還沒登入"),
+        st ? act("取消排班", () => send("delStaff", { name: n }, "已取消")) : null,
+        m && m.status !== "管理員" ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
     sb.append(g);
+    const ni = input("text", "名字，例如秘書的名字", 20), ab = el("button", "btn gray", "設為排班人員"); ab.onclick = () => { if (!ni.value.trim()) { $("ss").textContent = "請先填名字"; return } send("addStaff", { name: ni.value.trim() }, ni.value.trim() + " 可以排班了") };
+    sb.append(field("讓誰可以直接改班（不在班表上的人也可以，例如秘書）", ni), ab);
   } else if (v.t === "log") { head("操作紀錄", "最新的在最上面，只有你看得到");
     const g = el("div", "group"); sb.append(g);
     if (!v.rows) { g.append(el("div", "empty", "讀取中")); if (!v.req) { v.req = true; api("log").then(() => { v.rows = (S && S.log) || []; if (view === v) drawSheet() }) } }
@@ -286,7 +302,7 @@ function drawSheet() {
   }
   sb.scrollTop = 0;
 }
-const FORM = { addNote: 1, addEvent: 1, addWish: 1 };
+const FORM = { addNote: 1, addEvent: 1, addWish: 1, members: 1 };
 async function send(action, extra, done) { const v0 = view, okk = await api(action, extra); if (okk) { close(); toast(done) } else if (!(v0 && FORM[v0.t])) close() }   // 表單送失敗：留著讓他重試，字不會不見
 const sheet = $("sheet"), scrim = $("scrim");
 function open(v) { view = v; if (v.t === "pick") filter = "all"; drawSheet(); sheet.style.transform = ""; sheet.classList.add("on"); scrim.classList.add("on") }

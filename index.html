@@ -263,7 +263,8 @@ button.grow:active,.gc:active{background:var(--fill)}
 .check{display:flex;align-items:center;gap:10px;font-size:16px;padding:0 4px}
 .check input{width:22px;height:22px;accent-color:var(--accent)}
 
-.gate{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:32px 24px;text-align:center;overflow-y:auto}
+.gate{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 32px) 24px calc(env(safe-area-inset-bottom,0px) + 32px);text-align:center;overflow-y:auto}
+.gate::before,.gate::after{content:"";flex:1 0 0px}   /* 內容少時置中；名單很長時從最上面開始、可以往下滑，標題不會被切掉 */
 .gate h2{margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em}
 .gate p{margin:0;font-size:16px;color:var(--label2);max-width:320px;line-height:1.5}
 .gate .group{width:100%;max-width:380px;text-align:left;margin-top:12px;flex:none}
@@ -384,6 +385,6 @@ body.stale .btn,body.stale .act,body.stale .row,body.stale .dc,body.stale .lrow{
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="config.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body></html>
