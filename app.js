@@ -171,12 +171,14 @@ function drawSheet() {
   } else if (v.t === "event") { const e = v.e, k = e.date + "|am", p = parts(k); $("st").textContent = e.name; $("ss").textContent = p.y + " 年 " + p.m + " 月 " + p.d + " 日 " + wk(k);
     const g = el("div", "group"), line = (lab, val) => { const r = el("div", "row"), m = el("div", "main"); m.append(el("span", null, lab), el("b", null, val || "未填")); r.append(m); g.append(r) };
     line("時間", e.time); line("地點", e.place); sb.append(g);
+    const mapUrl = /^https:\/\//.test(e.map || "") ? e.map : (e.place ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.place.replace(/[（(]/g, " ").replace(/[）)]/g, " ")) : "");
+    if (mapUrl) { const mb = el("button", "btn", "開啟 Google 地圖"); mb.onclick = () => { try { if (!DEV && liff.isInClient()) { liff.openWindow({ url: mapUrl, external: true }); return } } catch (x) { } window.open(mapUrl, "_blank", "noopener") }; sb.append(mb) }
     if (e.desc) { const d = el("div", "group note"); d.append(el("small", null, "活動內容"), el("p", null, e.desc)); sb.append(d) }
     if (S.admin) { const b = el("button", "btn red", "刪除這個活動"); b.onclick = () => open({ t: "del", kind: "delEvent", id: e.id, name: e.name }); sb.append(b) }
   } else if (v.t === "addEvent") { $("st").textContent = "新增活動"; $("ss").textContent = "會出現在近期活動和月曆上";
-    const da = input("date"), tm = input("text", "例：18:30–21:00 或 整天", 20), na = input("text", "活動名稱", 40), pl = input("text", "例：漢來海港 巨蛋店", 80), de = input("area", "活動內容、要帶什麼、注意事項（可不填）", 600); de.rows = 4;
-    const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, desc: de.value }, "活動已新增") };
-    sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("活動內容", de), b);
+    const da = input("date"), tm = input("text", "例：18:30–21:00 或 整天", 20), na = input("text", "活動名稱", 40), pl = input("text", "例：漢來海港 巨蛋店", 80), mp = input("url", "貼 Google 地圖連結（不填會自動用地點搜尋）", 300), de = input("area", "活動內容、要帶什麼、注意事項（可不填）", 600); de.rows = 4;
+    const b = el("button", "btn", "新增活動"); b.onclick = () => { if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; return } send("addEvent", { date: da.value, time: tm.value, name: na.value, place: pl.value, map: mp.value.trim(), desc: de.value }, "活動已新增") };
+    sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
   } else if (v.t === "del") { $("st").textContent = "確定刪除？"; $("ss").textContent = "「" + v.name + "」刪掉後同事就看不到了";
     const b = el("button", "btn red", "刪除"); b.onclick = () => send(v.kind, { id: v.id }, "已刪除"); sb.append(b);
   } else if (v.t === "take") { $("st").textContent = "接下這一班"; $("ss").textContent = "確定後 " + v.c.from + " 的這班就改成你值";
