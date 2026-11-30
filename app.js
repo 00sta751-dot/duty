@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 49;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 50;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -818,7 +818,7 @@ function holidayDates(h) {
 }
 function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   const holiday = holidayOn(ds);
-  if (holiday) out.push(row('holiday-detail', [holidayIcon(holiday), main(holiday.name, holidayDates(holiday))]));
+  if (holiday) out.push(row('holiday-detail', [holidayIcon(holiday), main(festivalName(holiday, true), holidayDates(holiday))]));
   ["am", "pm"].forEach(s => { const k = dkey(ds, s); if (!R[k]) return; const mineK = R[k] === me, w = waiting(k), who = el("div", "who" + (mineK ? " me" : "")); who.append(el("b", null, R[k] + (mineK ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
     let right = null; if (shiftEnded(k)) right = el("span", "status", "已結束");
     else if (w) right = el("span", "status wait", S.covers.some(c => c.state === "open" && c.k === k) ? "徵代班中" : "申請中");
@@ -878,7 +878,12 @@ if (window.matchMedia) {
 }
 
 const shortName = name => Array.from(name || "—").slice(-2).join("");
-const festivalName = h => h.name === '行憲紀念日' && usesFestivalDrawing(h) ? '聖誕・行憲' : h.name;
+function festivalName(h, detail = false) {
+  if (!usesFestivalDrawing(h)) return h.name;
+  if (h.name === '行憲紀念日') return detail ? '聖誕節（行憲紀念日）' : '聖誕節';
+  if (h.name === '元旦補假' && !detail) return '元旦';
+  return h.name;
+}
 let highlightedHoliday = '', calendarAsOf = '', holidayCardSignature = '';
 
 function holidayStatus(start, end, today) {
@@ -910,7 +915,6 @@ function renderHolidayCards(holidays, today) {
   const focusDate = sameMonth && previous?.contains(document.activeElement) && document.activeElement.getAttribute('data-start');
   const gallery = el('div', 'fest-gallery');
   gallery.setAttribute('data-count', holidays.length);
-  const md = ds => Number(ds.slice(5, 7)) + '/' + Number(ds.slice(8));
   let refocus;
   for (const h of holidays) {
     const card = el('button', 'fest-card');
@@ -918,8 +922,12 @@ function renderHolidayCards(holidays, today) {
     card.setAttribute('data-start', h.start);
     card.setAttribute('aria-controls', 'days');
     const copy = el('span', 'fest-copy'), time = el('span', 'fest-time');
-    const dates = h.start === h.end ? md(h.start) : md(h.start) + ' – ' + md(h.end);
-    time.append(el('span', 'fest-dates', dates), el('span', 'fest-count', holidayStatus(h.start, h.end, today)));
+    const dates = el('span', 'fest-dates');
+    dates.append(el('span', '', shareDate(h.start)));
+    if (h.end !== h.start) dates.append(el('span', '', '–' + shareDate(h.end)));
+    const duration = (Date.parse(h.end) - Date.parse(h.start)) / DAY + 1;
+    dates.append(el('span', '', '・共 ' + duration + ' 天'));
+    time.append(dates, el('span', 'fest-count', holidayStatus(h.start, h.end, today)));
     copy.append(el('span', 'fest-name', festivalName(h)), time);
     card.append(festivalArt(h, 'plate'), copy);
     card.onclick = () => {
@@ -952,7 +960,16 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
     number.replaceChildren(el('small', 'month-prefix', month + '月'), el('span', '', String(day)));
   }
   c.append(number, el('span', 't' + (w ? ' wait' : ''), mine ? (w ? '申請中' : ma && mp ? '早晚' : ma ? '早班' : '晚班') : ''));
-  if (holiday) c.classList.add('in-holiday');
+  if (holiday) {
+    c.classList.add('in-holiday');
+    // 補在月曆前後的鄰月日期仍然可點，節名只在日期所屬的月份標一次。
+    if (ds.slice(0, 7) === ym && (ds === holiday.start || ds === holiday.end)) {
+      const label = el('span', 'fest-endpoint');
+      label.setAttribute('data-festival', holidayIconKey(holiday));
+      label.append(el('span', 'fest-name', festivalName(holiday)));
+      c.append(label);
+    }
+  }
   if (hasEvent) c.classList.add('evd');
   const nm = el('span', 'nms');
   for (const [shift, k] of [['am', ka], ['pm', kp]]) {
@@ -967,7 +984,8 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
   }
   c.append(nm);
   c.setAttribute('data-date', ds);
-  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (R[ka] || '無') + '，晚班 ' + (R[kp] || '無') + (holiday ? '，' + holiday.name : ''));
+  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (R[ka] || '無') + '，晚班 ' + (R[kp] || '無') + (hasEvent ? '，有活動' : '') + (holiday ? '，' + festivalName(holiday, true) : ''));
+  if (ds === today) c.setAttribute('aria-current', 'date');
   c.setAttribute('aria-pressed', String(ds === selDay));
   c.onclick = () => {
     if (S.editor && editMode) { open({ t:'editday', ds, s:'am' }); return }
@@ -1005,12 +1023,9 @@ function renderHolidayCalendar(days, R, today, lead, nDays, eventDates) {
       if (!h) continue;
       let end = i + 1;
       while (end < week + 7 && marks[end] === h) end++;
-      const range = el('div', 'fest-range'), caption = festivalName(h);
-      // 跨格長節名與換行全名同時出現時，每格都須在班名上方留足行高。
-      for (let day = i; day < end; day++) {
-        cells[day].setAttribute('data-fest-caption', caption);
-        cells[day].style.setProperty('--fest-span', String(end - i));
-      }
+      // 單格插畫沿用 v47 的左右留白，跨格插畫則讓端點名稱用滿當天的寬度。
+      if (end === i + 1) cells[i].classList.add('single-fest-cell');
+      const range = el('div', 'fest-range');
       range.setAttribute('aria-hidden', 'true');
       range.setAttribute('data-festival', holidayIconKey(h));
       range.setAttribute('data-start', h.start);
@@ -1018,9 +1033,7 @@ function renderHolidayCalendar(days, R, today, lead, nDays, eventDates) {
       range.setAttribute('data-to', dates[end - 1]);
       range.style.gridColumn = (i - week + 1) + ' / ' + (end - week + 1);
       range.style.gridRow = (week / 7 + 1) + ' / ' + (week / 7 + 2);
-      const middle = el('span', 'fest-middle');
-      middle.append(el('span', 'fest-name', caption));
-      range.append(festivalArt(h, 'print'), middle);
+      range.append(festivalArt(h, 'print'));
       ranges.push(range);
       i = end - 1;
     }
