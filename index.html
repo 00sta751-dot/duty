@@ -316,6 +316,8 @@ body.editing .dc:active{background:var(--fill2)}
 .share-action{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;min-height:44px;max-width:100%;min-width:0;padding:4px;color:color-mix(in srgb,var(--accent) 78%,var(--label));font-size:15px;font-weight:600}
 .share-action span{min-width:0;overflow-wrap:anywhere}
 .share-action:active,.notice-open:active{opacity:.65}
+.swap-share{display:flex;flex-direction:column;align-items:flex-start;min-width:0;max-width:100%}
+.swap-share small{color:var(--label2);line-height:1.45;overflow-wrap:anywhere}
 .toast.on.actionable{display:flex;align-items:center;justify-content:space-between;gap:14px;width:max-content;max-width:calc(100% - 32px);padding:4px 14px 4px 18px;text-align:left;pointer-events:auto;background:var(--raised);color:var(--label);border:1px solid var(--sep);box-shadow:var(--shadow)}
 .toast .share-action{flex-shrink:1}
 .notice-open{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0;min-height:44px;text-align:left}
@@ -598,6 +600,15 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 .roster-choice .main small{color:var(--orange)}
 .roster-notes{margin:0;padding-left:24px;color:var(--label2);font-size:15px}
 .roster-notes li+li{margin-top:4px}
+.reminder-rule{display:grid;gap:12px;min-width:0;margin:0;padding:12px;border:1px solid var(--sep);border-radius:14px}
+.reminder-rule legend{padding:0 4px;font-size:15px;font-weight:600}
+.reminder-rule .field select{width:100%}
+.reminder-days{min-width:0;border:0;padding:0;margin:0}
+.reminder-days legend{font-size:13px;font-weight:400;color:var(--label2)}
+.reminder-days label{display:inline-flex;min-height:44px;align-items:center;gap:4px;padding:0 4px;cursor:pointer}
+.reminder-days input{width:16px;height:16px;accent-color:var(--accent);margin:0}
+.reminder-tools{display:flex;gap:16px;justify-content:flex-end}
+.reminder-tools button:disabled{opacity:.4}
 </style></head><body>
 <div class="app">
   <!-- 班表 -->
@@ -646,6 +657,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
     <div class="head"><div><h1>管理</h1></div></div>
     <section class="sec" id="adminPendSec" hidden><h2>等你核准</h2><div id="adminPend" class="group"></div></section>
     <section class="sec roster-section" id="rosterImportSec" hidden><h2>匯入秘書班表</h2><div class="group" id="rosterImportMenu"></div></section>
+    <section class="sec" id="dayReminderSec" hidden><h2>值班提醒</h2><div class="group"><button type="button" class="row link" id="dayReminderEdit"><span class="main"><b>編輯提醒清單</b></span></button></div></section>
     <section class="sec" id="adminLogSec"><div id="adminLog" class="group"></div><p class="foot">誰登入、誰選了名字、誰申請換班、誰發公告，都會記下來。</p></section>
   </div>
 </div>
@@ -659,7 +671,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=35"></script>
-<script src="parse.js?v=35"></script>
-<script src="app.js?v=35"></script>
+<script src="config.js?v=36"></script>
+<script src="parse.js?v=36"></script>
+<script src="app.js?v=36"></script>
 </body></html>
