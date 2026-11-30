@@ -1065,18 +1065,32 @@ const RosterImport = (() => {
         continue;
       }
       const existing = current[key] || [];
+      // 舊區換欄時由唯一名稱配對。新區不能沿用舊區的提醒編號。
+      const areaIds = new Set(key === 'cleaning' ? existing.map(area => area.id) : []);
       for (const item of sec.items) {
         const {date, name, source} = item;
         let prior, value, refs = [], names = [], raw = item.raw || name;
+        const issues = issuesFor(item);
         if (key === 'events') {
           value = {date, name, color: item.color, starred: item.starred};
           const event = (state.events || []).find(e => e.date === date && e.name === name && e.rosterMonth === month);
           if (event) prior = {date, name, color: event.color || 'default', starred: !!event.starred};
         } else if (key === 'cleaning') {
-          let index = existing.findIndex(a => a.name === name);
-          if (index < 0) index = existing.findIndex(a => a.id === 'area-' + source.toLowerCase());
-          if (index >= 0) { prior = existing[index]; refs = [index]; }
-          value = {id: prior?.id || 'area-' + source.toLowerCase(), name, content: item.content,
+          const matches = existing.filter(a => a.name === name);
+          const repeated = sec.items.filter(a => a.name === name).length > 1;
+          if (matches.length === 1 && !repeated) {
+            prior = matches[0]; refs = [existing.indexOf(prior)];
+          } else if (matches.length > 1 || repeated) {
+            issues.push('有同名區域，請確認新區的名稱或略過。');
+          }
+          const base = 'area-' + source.toLowerCase();
+          let id = prior?.id || base;
+          if (!prior) {
+            for (let i = 2; areaIds.has(id); i++) id = base + '-' + i;
+            if (id !== base) issues.push('原欄位已屬於另一區。採用會新增區域，原區與其提醒都保留；改名請用公布欄的清潔編輯。');
+          }
+          areaIds.add(id);
+          value = {id, name, content: item.content,
             assignees: item.assignees.map(p => ({name: p.name, note: p.note || null}))};
           names = value.assignees.map(p => p.name);
           raw += '\n' + item.assignees.map(p => p.name + (p.note ? '｜' + p.note : '')).concat(item.notes.map(n => n.text)).join('\n');
@@ -1087,7 +1101,7 @@ const RosterImport = (() => {
             sec.items.filter(p => p.date === date).length === 1) index = existing.findIndex(p => p.date === date);
           if (index >= 0) { prior = existing[index]; refs = [index]; }
         }
-        add(value, raw, source, issuesFor(item), prior, refs, names);
+        add(value, raw, source, issues, prior, refs, names);
       }
     }
     return draft;

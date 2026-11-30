@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 58;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 59;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -335,7 +335,7 @@ function api(action, extra, edit, onFailure, onSuccess) {
   if (tour) return Promise.resolve(false); // 示範不經連線；背景讀取也等教學結束再恢復。
   const write = action !== 'state' && action !== 'log';
   const owner = confirmedState?.wishScope || me;
-  const key = write && action !== 'previewDeleteMonth' && !edit && JSON.stringify([owner, action, extra]);
+  const key = write && !['previewDeleteMonth','previewUndoImportRoster','previewRestoreMonthRoster'].includes(action) && !edit && JSON.stringify([owner, action, extra]);
   if (key && pendingWrites.has(key)) return Promise.resolve(false);
   if (key) pendingWrites.add(key);
   // 從排進來算到回讀結束；前一筆與下一筆之間也不能換版。
@@ -372,6 +372,12 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       if (onFailure) onFailure(reason, false);
       toast(reason); return false;
     }
+    if (['confirmUndoImportRoster','confirmRestoreMonthRoster'].includes(action) &&
+        !confirmedState?.rosterReversalPreview) {
+      const reason = '後台已切換，請重新開啟班表管理。';
+      if (onFailure) onFailure(reason, false);
+      toast(reason); return false;
+    }
     const scope = confirmedState?.wishScope;
     const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
     tmo = ctl ? setTimeout(() => ctl.abort(), 45000) : 0;
@@ -402,7 +408,7 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       verificationPending = true;
       if (edit) { pendingQuick.delete(edit); projectQuick() }
       const message = [j.error, j.detail].filter(Boolean).join(' ') || '班表還在核對，請稍後重新讀取。';
-      if (onFailure) onFailure(message, false);
+      if (onFailure) onFailure(message, ['confirmUndoImportRoster','confirmRestoreMonthRoster'].includes(action));
       retryGate('班表待核對', message);
       return false;
     }
@@ -412,7 +418,17 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       if (onFailure) onFailure(j.error, j.error === '系統忙線，請再試一次');
       if (edit) return await reconcileQuick(edit, j.error, false);
       if (!S && action === "state") { retryGate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false }
-      toast(j.error); if (action !== "state") await request("state"); return false;
+      toast(j.error);
+      if (action !== 'state') {
+        const dialog = view;
+        const refreshed = await request('state');
+        if (refreshed && dialog?.guardedDelete && view === dialog &&
+            (action === 'confirmDelNote' || action === 'confirmDelEvent') &&
+            /內容已變更|找不到這/.test(j.error)) {
+          open({t:action === 'confirmDelNote' ? 'notice' : 'event', id:extra.id});
+        }
+      }
+      return false;
     }
     if (edit) { pendingQuick.delete(edit); quickIssues.delete(edit.key) }
     const createdId = j.createdId;
@@ -2560,7 +2576,11 @@ function drawSheet() {
     head('管理' + noun, title);
     const choices = el('div', 'group');
     choices.append(row('', [main('編輯' + noun), chev()], () => open({t:note ? 'addNote' : 'addEvent', id:v.id})),
-      row('', [main(note ? '刪除這則公告' : '刪除這個活動'), chev()], () => open({t:'del', kind:note ? 'delNote' : 'delEvent', id:v.id, name:title})));
+      row('', [main(note ? '刪除這則公告' : '刪除這個活動'), chev()], () => open({
+        t:'del', kind:note ? 'delNote' : 'delEvent', id:record.id, name:title,
+        guardedDelete:S.rosterReversalPreview === true,
+        rev:Number.isSafeInteger(record.rev) ? record.rev : 0, before:{...record}
+      })));
     sb.append(choices);
   } else if (v.t === "addNote") {
     const n = v.id && (S.notes || []).find(note => note.id === v.id);
@@ -2669,7 +2689,17 @@ function drawSheet() {
       });
     }
   } else if (v.t === "del") { const un = v.kind === "unbind"; head(un ? "確定解除？" : "確定刪除？", "「" + v.name + "」" + (v.word || "刪掉後就看不到了"));
-    const b = el("button", "btn red", un ? "解除綁定" : "刪除"); b.onclick = () => send(v.kind, un ? { sub: v.sub } : { id: v.id }, un ? "已解除" : "已刪除"); sb.append(b);
+    const b = el("button", "btn red", un ? "解除綁定" : "刪除");
+    b.onclick = () => {
+      const payload = un ? {sub:v.sub} : {id:v.id};
+      let action = v.kind;
+      if (v.guardedDelete) {
+        Object.assign(payload, {rev:v.rev, before:v.before});
+        action = v.kind === 'delNote' ? 'confirmDelNote' : 'confirmDelEvent';
+      }
+      return send(action,payload,un ? "已解除" : "已刪除");
+    };
+    sb.append(b);
   }
   sb.scrollTop = 0;
 }
@@ -2972,7 +3002,7 @@ function renderRosterMenu() {
   const last = lastImportFor(ym);
   if (last) {
     const title = '還原上次匯入（' + last.month.slice(0, 4) + ' 年 ' + Number(last.month.slice(5)) + ' 月，改了 ' + last.count + ' 班）';
-    const undo = row('', [main(title), chev()], () => open({ t: 'rosterUndo', last }));
+    const undo = row('', [main(title), chev()], () => openReversal('rosterUndo', last));
     undo.id = 'rosterUndoOpen';
     list.append(undo);
   }
@@ -2992,7 +3022,7 @@ function renderRosterMenu() {
     const time = new Date(deleted.at + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
     const detail = monthTitle(deleted.month) + '・' + deleted.count + ' 班・' + deleted.who + ' 於 ' + time + ' 刪除';
     const restore = row('', [main(deleted.restored ? '最近刪除的月份已還原' : '還原剛刪的月份', detail), deleted.restored ? null : chev()],
-      deleted.restored ? null : () => open({ t: 'rosterRestore', last: deleted, month: deleted.month }));
+      deleted.restored ? null : () => openReversal('rosterRestore', deleted));
     restore.id = 'rosterRestoreOpen';
     list.append(restore);
   }
@@ -3030,6 +3060,72 @@ async function previewMonth(v, month, changed = false) {
   rosterRedraw(v);
 }
 
+function openReversal(t, last) {
+  const v = {t, last, month:last.month, requiresReversalPreview:S.rosterReversalPreview === true};
+  open(v);
+  if (v.requiresReversalPreview) readReversal(v);
+}
+
+function validReversalPreview(p, v) {
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const strings = a => Array.isArray(a) && a.every(x => typeof x === 'string');
+  const counts = o => o && ['added','updated','removed'].every(k => count(o[k]));
+  const action = v.t === 'rosterUndo' ? 'undoImportRoster' : 'restoreMonthRoster';
+  if (!p || p.id !== v.last.id || p.month !== v.last.month || p.action !== action ||
+      typeof p.stamp !== 'string' || !p.stamp || !count(p.count) || !strings(p.skipped)) return false;
+  if (!Object.prototype.hasOwnProperty.call(p,'store')) return true;
+  const s = p.store;
+  return !!s && Array.isArray(s.groups) && s.groups.every(g => g &&
+    ['birthdays','rotations','rules','cleaning','notices'].includes(g.key) &&
+    count(g.beforeCount) && count(g.afterCount) && counts(g) && count(g.reordered)) && counts(s.events) && counts(s.reminders) && strings(s.skipped);
+}
+
+async function readReversal(v) {
+  if (view !== v || v.readingReversal || !S.rosterReversalPreview) return;
+  v.requiresReversalPreview = v.readingReversal = true;
+  v.reversalPreview = null; v.error = '';
+  rosterRedraw(v);
+  const action = v.t === 'rosterUndo' ? 'previewUndoImportRoster' : 'previewRestoreMonthRoster';
+  let preview, reason;
+  await api(action, {month:v.last.month,id:v.last.id}, null, message => { reason=message },
+    (_,j) => { preview=j.reversalPreview });
+  v.readingReversal = false;
+  if (view !== v) return;
+  if (validReversalPreview(preview,v)) v.reversalPreview = preview;
+  else v.error = reason || '無法核對這次還原的影響，請重新預覽。';
+  rosterRedraw(v);
+}
+
+function drawReversal(sb, v, head) {
+  if (!v.requiresReversalPreview && !S.rosterReversalPreview && !S.activeShiftOwners) return false;
+  const p = v.reversalPreview;
+  head(v.t === 'rosterUndo' ? '還原上次匯入' : '還原刪除的月份', monthTitle(v.last.month));
+  if (!S.rosterReversalPreview) {
+    sb.append(el('p','foot','目前後台無法提供這筆還原的影響，請核對後台版本後重新開啟。'));
+    return true;
+  }
+  if (v.error) sb.append(el('p','foot',v.error));
+  if (!validReversalPreview(p,v)) {
+    if (v.readingReversal) sb.append(el('p','foot','正在核對班次與店務…'));
+    else sb.append(communityButton('重新預覽還原影響',()=>readReversal(v)));
+    return true;
+  }
+  const lines = ['還原班次 '+p.count+' 班，保留已有變動的班次 '+p.skipped.length+' 班'];
+  if (p.store) {
+    for (const g of p.store.groups) {
+      const order = g.reordered ? '，調整順序 '+g.reordered+' 筆' : '';
+      lines.push(storeImportLabels[g.key]+'新增 '+g.added+' 筆，修改 '+g.updated+' 筆，移除 '+g.removed+' 筆'+order);
+    }
+    for (const [label, group] of [['課程與會議',p.store.events],['清潔提醒',p.store.reminders]])
+      lines.push(label+'新增 '+group.added+' 筆，修改 '+group.updated+' 筆，移除 '+group.removed+' 筆');
+    lines.push('保留已有變動的店務 '+p.store.skipped.length+' 筆');
+    if (p.store.skipped.length) showSkippedStore(sb,{month:p.month,storeSkipped:p.store.skipped});
+  } else lines.push('課程、清潔提醒與店務都沒有異動。');
+  rosterNotes(sb,'請核對這次還原的影響',lines);
+  sb.append(communityButton('確認還原', () => submitRoster(v,{month:p.month,id:p.id,op:opId(),confirmStoreStamp:p.stamp})));
+  return true;
+}
+
 function drawMonthSheet(sb, v, head) {
   const restore = v.t === 'rosterRestore', action = restore ? '還原' : '刪除';
   if (!canManageMonths()) { head('管理班表', '目前沒有整月班表管理權限。'); return }
@@ -3050,6 +3146,7 @@ function drawMonthSheet(sb, v, head) {
     return;
   }
   if (restore) {
+    if (drawReversal(sb,v,head)) return;
     head('還原' + monthTitle(v.month) + '班表', '只補回空班，已重新排班的時段會保留並列出。換班與找代班申請維持取消。');
     if (v.error) sb.append(el('p', 'foot', v.error));
     if (S.lastDeletion?.id === v.last.id && !S.lastDeletion.restored) {
@@ -3243,6 +3340,7 @@ function drawRosterSheet(sb, v, head) {
     return;
   }
   if (undo) {
+    if (drawReversal(sb,v,head)) return;
     head('還原上次匯入', v.last.month.slice(0, 4) + ' 年 ' + Number(v.last.month.slice(5)) + ' 月這次改了 ' + v.last.count + ' 班。');
     sb.append(el('p', '', '還原後會列出保留的班次。匯入後有人改過的班，會維持現在的安排。'));
     if (v.error) sb.append(el('p', 'foot', v.error));
@@ -3272,6 +3370,7 @@ function drawRosterSheet(sb, v, head) {
       sb.append(field('Excel 檔案（.xlsx）', file));
     }
   }
+  drawRosterIdentityReview(sb, v);
   if (v.workbook && v.workbook.sheets.length > 1) {
     sb.append(rosterSelect('工作表', 'rosterTab', v.workbook.sheets.map(n => [n, n]), v.sheetName, n => { v.manualMonth = ''; readRosterSource(v, null, n) }));
   }
@@ -3292,6 +3391,50 @@ function drawRosterSheet(sb, v, head) {
     sb.append(toggle);
   }
   if (v.paste || v.rows) sb.append(textLink('重新選擇 Excel 檔案', () => open({ t: 'rosterImport', browsingMonth: v.browsingMonth || ym })));
+}
+
+// 排班者在既有匯入流程逐班核對。沒有人確認時，原本的班與帳號照舊。
+function drawRosterIdentityReview(sb, v) {
+  const month = v.month || v.browsingMonth || ym;
+  const pending = Object.entries(S.rosterIdentityCorrections || {})
+    .filter(([key]) => key.startsWith(month + '-')).sort(([a], [b]) => a.localeCompare(b));
+  if (!S.editor || !pending.length) return;
+  const section = el('section', 'sec');
+  section.id = 'rosterIdentityReview';
+  section.append(el('h4', '', '核對同名班主'),
+    el('p', 'foot', '請先向當事人核對這一班由誰負責。'));
+  for (const [k, stamp] of pending) {
+    const name = S.roster[k], revision = S.rosterRev?.[k] || 0;
+    const known = S.activeShiftOwners?.[k];
+    const group = el('div', 'group');
+    const caption = rosterDate(k) + '・班表姓名 ' + name;
+    if (!stamp) {
+      group.append(row('', [main(caption, '只有舊姓名。向當事人核對後，請在當日改班選定已核准的同事。')]));
+      section.append(group);
+      continue;
+    }
+    group.append(row('', [main(caption, known ? '目前班主是 ' + known : '原班主的帳號待核對')]));
+    const confirm = communityButton('確認由目前的「' + name + '」值班', async () => {
+      confirm.disabled = true;
+      const ok = await api('setShift', {k, name, before:name, rev:revision, confirmIdentity:stamp});
+      if (view !== v) return;
+      if (ok) {
+        if (v.base) {
+          // 只更新剛核對的一班，保留其他匯入項目預覽時的版次與勾選。
+          v.base = {...v.base,
+            rosterRev:{...v.base.rosterRev, [k]:S.rosterRev[k]},
+            rosterHistory:{...v.base.rosterHistory, [k]:true},
+            activeShiftOwners:{...v.base.activeShiftOwners, [k]:S.activeShiftOwners?.[k]}
+          };
+        }
+        toast('已核對 ' + rosterDate(k) + ' 的班主');
+      }
+      rosterRedraw(v);
+    });
+    group.append(confirm);
+    section.append(group);
+  }
+  sb.append(section);
 }
 
 const storeImportLabels = {events:'每日行程', birthdays:'壽星', rotations:'責任秘書', notices:'注意事項', rules:'值班須知', cleaning:'清潔區域'};
@@ -3387,6 +3530,11 @@ function drawStoreImportReview(container, v, item, i) {
         const name = editors.name.value.trim();
         if (!name) throw Error('請填上名稱，或略過這筆。');
         if (key === 'cleaning') {
+          if (item.prior && name !== item.prior.name)
+            throw Error('原區域要改名請用公布欄的清潔編輯，以保留提醒。');
+          const duplicate = v.storeDraft.current.cleaning?.some(a => a.name === name && a.id !== value.id) ||
+            v.storeDraft.rows.some(r => r !== item && r.key === 'cleaning' && r.decision !== 'skip' && r.value.name === name);
+          if (duplicate) throw Error('已有同名區域，請為新區填寫可辨認的名稱或略過。');
           const assignees = editors.people.value.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
             const [n, ...note] = line.split(/[|｜]/);
             if (!n.trim()) throw Error('每行請先填負責人的姓名。');
@@ -3501,7 +3649,8 @@ function drawRosterPreview(sb, v) {
       if (/^[=']|[\u0000-\u001f\u007f]/.test(name)) {
         invalid.add(rosterDate(k) + ' 的姓名含有無法匯入的字元，請移除開頭的等號、單引號或姓名中的控制字元。');
       }
-      if (name === (selected.has(opposite) ? selected.get(opposite).name : base.roster[opposite])) {
+      const oppositeOwner = selected.get(opposite)?.name || base.activeShiftOwners?.[opposite] || base.roster[opposite];
+      if (name === oppositeOwner) {
         invalid.add(k.slice(5, 10).replace('-', '/') + ' 的早晚班都是' + name + '，請調整勾選或修正班表。');
       }
     }
@@ -3545,13 +3694,23 @@ async function submitRoster(v, payload) {
     if (rosterRetry === v) rosterRetry = null;
     close(); toast('後台已切換，請重新選擇班表核對。'); return;
   }
-  const action = {rosterImport:payload.storePatch ? 'importStoreRoster' : 'importRoster', rosterUndo:'undoImportRoster', rosterDelete:'deleteMonthRoster', rosterRestore:'restoreMonthRoster'}[v.t];
+  const previewed = typeof payload.confirmStoreStamp === 'string';
+  const action = {
+    rosterImport:payload.storePatch ? 'importStoreRoster' : 'importRoster',
+    rosterUndo:previewed ? 'confirmUndoImportRoster' : 'undoImportRoster',
+    rosterDelete:'deleteMonthRoster',
+    rosterRestore:previewed ? 'confirmRestoreMonthRoster' : 'restoreMonthRoster'
+  }[v.t];
   const importing = v.t === 'rosterImport', deleting = action === 'deleteMonthRoster';
   if (!action || ((deleting || v.t === 'rosterRestore') && !canManageMonths())) return;
+  const checkingPrevious = v.attempt === payload;
   v.attempt = payload; v.sending = true; v.error = ''; rosterRetry = v;
   drawSheet();
   let uncertain = false, result;
-  const failure = (reason, unknown) => { v.error = reason; uncertain = unknown };
+  const failure = (reason, unknown) => {
+    v.error = reason;
+    uncertain = unknown || (checkingPrevious && previewed && /後台已切換|不認得的動作/.test(reason));
+  };
   const success = (_, state) => { result = state.importResult };
   // 只有匯入會先顯示已勾選的班，整月刪除和還原都等伺服器核對後才更新。
   const edit = importing ? { action, key: 'roster/' + payload.op, extra: payload } : null;
@@ -3573,6 +3732,7 @@ async function submitRoster(v, payload) {
   } else if (!uncertain && !ok) {
     // 後端已明確拒絕；用回讀的班表重算，讓排班人員看過最新差異再勾選。
     v.attempt = null; rosterRetry = null;
+    if (v.requiresReversalPreview || S.rosterReversalPreview) v.reversalPreview = null;
     if (importing && payload.storePatch && /店務資料已變更/.test(v.error)) {
       v.needsStoreReview = true;
       v.error += '。剛才核對和修改的內容仍在下方。';
