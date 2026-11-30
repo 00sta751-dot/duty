@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 37;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 38;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -1736,7 +1736,7 @@ const shareStyles = {
   event:  { tag: '店內活動', color: '#217447', button: '看活動' },
   notice: { tag: '店內公告', color: '#B63843', button: '看公告' },
   swap:   { tag: '換班邀請', color: '#205FB5', button: '挑一班換給他' },
-  day:    { tag: '店內班表', color: '#006469', button: '看當天班表' }
+  day:    { tag: '值班提醒', color: '#007AFF', button: '看當天班表' }   // 實際版型在 buildDayCard（Apple 風）
 };
 
 // 同時限制通知長度與 Flex 資料量。保留完整字元，在支援的 LINE 版本也保留整組 emoji。
@@ -1826,17 +1826,47 @@ function dayReminderText(value) {
   return shareField(text.replace(/電話轉接/g, '轉接'), '') ? text : '';
 }
 
-function dayShiftPanel(label, name, time) {
-  return sharePanel([
-    { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
-      { ...shareLine(label), weight: 'bold', color: shareStyles.day.color, flex: 0 },
-      { ...shareLine(time), align: 'end', flex: 1 }
-    ] },
-    { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
-      { ...shareLine('主值', 1, '#626262'), flex: 0, gravity: 'center' },
-      { type: 'text', text: name, size: 'xl', weight: 'bold', color: '#292929', wrap: true, flex: 1 }
-    ] }
-  ]);
+/* 值班提醒卡（澤君 1130 12:36「沒有太陽月亮…設計還是很醜 給我用上蘋果設計」）：
+   照 iOS 的 inset grouped list：白底、系統灰分組、太陽月亮用 app 同一組圖示與系統色，層次靠字級與灰階，名字一般字重全名。 */
+const DAY_ICON = 'https://00sta751-dot.github.io/duty/icons/';   // 卡片在對方的 LINE 裡顯示，圖示一律用正式站的固定網址
+function buildDayCard(record, uri) {
+  const date = shareDate(record.id);
+  if (!date) return null;
+  const d = dateOf(record.id), weekday = d.getDay();
+  const am = shareField(record.am, '尚未排班'), pm = shareField(record.pm, '尚未排班');
+  const L1 = '#1C1C1E', L2 = '#8E8E93', L3 = '#3A3A3C', FILL = '#F2F2F7', SEP = '#E5E5EA', BLUE = '#007AFF';
+  const text = (t, o = {}) => Object.assign({ type: 'text', text: t, size: 'sm', color: L1, wrap: true }, o);
+  const shift = (icon, label, time, name) => ({ type: 'box', layout: 'horizontal', paddingAll: 'md', contents: [
+    { type: 'box', layout: 'vertical', width: '26px', justifyContent: 'center', contents: [{ type: 'image', url: DAY_ICON + icon + '.png', size: 'full', aspectRatio: '1:1' }] },
+    { type: 'box', layout: 'vertical', paddingStart: 'md', flex: 0, justifyContent: 'center', contents: [text(label, { weight: 'bold' }), text(time, { size: 'xs', color: L2 })] },
+    text(name, { size: 'md', align: 'end', gravity: 'center', flex: 1, color: name === '尚未排班' ? L2 : L1 })] });
+  const rules = Array.isArray(record.reminders) ? record.reminders : defaultDayReminders();
+  const groups = { all: [], am: [], pm: [] };
+  for (const rule of rules) {
+    if (!rule?.days?.includes(weekday)) continue;
+    const t = dayReminderText(rule.text);
+    if (t && groups[rule.shift]) groups[rule.shift].push(t);
+  }
+  const list = [];
+  for (const [key, label, icon] of [['all', '全天', ''], ['am', '早值', 'sun'], ['pm', '晚值', 'moon']]) {
+    if (!groups[key].length) continue;
+    if (list.length) list.push({ type: 'separator', color: SEP });
+    list.push({ type: 'box', layout: 'vertical', paddingAll: 'md', spacing: 'xs', contents: [
+      { type: 'box', layout: 'baseline', spacing: 'sm', contents: [...(icon ? [{ type: 'icon', url: DAY_ICON + icon + '.png', size: 'sm' }] : []), text(label, { size: 'xs', weight: 'bold', color: L2, flex: 0 })] },
+      ...groups[key].map(t => ({ type: 'box', layout: 'horizontal', spacing: 'sm', contents: [text('•', { flex: 0, color: L2 }), text(t, { flex: 1, color: L3 })] }))] });
+  }
+  const body = [
+    { type: 'box', layout: 'horizontal', contents: [text('值班提醒', { size: 'xs', weight: 'bold', color: BLUE, flex: 0 }), text('農十六美家', { size: 'xs', color: L2, align: 'end', flex: 1 })] },
+    text((d.getMonth() + 1) + '月' + d.getDate() + '日 週' + WD[weekday], { size: 'xxl', weight: 'bold' }),
+    { type: 'box', layout: 'vertical', backgroundColor: FILL, cornerRadius: 'lg', contents: [
+      shift('sun', '早值', hours(dkey(record.id, 'am')), am), { type: 'separator', color: SEP }, shift('moon', '晚值', hours(dkey(record.id, 'pm')), pm)] }];
+  if (list.length) body.push(text('請同事注意', { size: 'xs', weight: 'bold', color: L2 }), { type: 'box', layout: 'vertical', backgroundColor: FILL, cornerRadius: 'lg', contents: list });
+  return { type: 'flex', altText: shareClip(date + '值班提醒：早值 ' + am + '、晚值 ' + pm, 100), contents: {
+    type: 'bubble', size: 'mega',
+    body: { type: 'box', layout: 'vertical', paddingAll: 'xl', spacing: 'lg', backgroundColor: '#FFFFFF', contents: body },
+    footer: { type: 'box', layout: 'vertical', paddingAll: 'xl', paddingTop: 'none', contents: [
+      { type: 'button', style: 'primary', height: 'sm', color: BLUE, action: { type: 'uri', label: '看當天班表', uri } }] }
+  } };
 }
 
 function buildShareCard(type, record) {
@@ -1870,25 +1900,7 @@ function buildShareCard(type, record) {
         shareRow('菜單', count ? '可選 ' + count + ' 種' : '點開查看餐點'), divider, deadlineRow);
     }
   } else if (type === 'day') {
-    const date = shareDate(record.id);
-    if (!date) return null;
-    const weekday = dateOf(record.id).getDay();
-    const am = shareField(record.am, '尚未排班'), pm = shareField(record.pm, '尚未排班');
-    title = date + '值班提醒';
-    previewSubject = title + '：早值 ' + am + '、晚值 ' + pm;
-    details.push(dayShiftPanel('早值', am, hours(dkey(record.id, 'am'))),
-      dayShiftPanel('晚值', pm, hours(dkey(record.id, 'pm'))));
-    const rules = Array.isArray(record.reminders) ? record.reminders : defaultDayReminders();
-    const notes = [];
-    for (const rule of rules) {
-      if (!rule?.days?.includes(weekday)) continue;
-      const text = dayReminderText(rule.text);
-      if (!text) continue;
-      const shift = rule.shift === 'all' ? '' : reminderShifts[rule.shift] + ' · ';
-      notes.push({ type: 'text', text: shift + text, size: 'sm', color: '#292929', wrap: true });
-    }
-    if (notes.length) details.push(divider, { ...shareLine('請同事注意'), size: 'md', weight: 'bold' },
-      { type: 'box', layout: 'vertical', spacing: 'sm', contents: notes });
+    return buildDayCard(record, uri);
   } else if (type === 'event') {
     title = shareField(record.name, '店裡的活動安排');
     const date = shareDate(record.date);
@@ -1927,8 +1939,8 @@ function buildShareCard(type, record) {
 
   const prefix = previewAction ? previewAction + '：' : '';
   const altText = prefix + shareClip(previewSubject || title, 100 - prefix.length - previewEnd.length) + previewEnd;
-  const header = [{ type: 'text', text: style.tag, size: 'xs', weight: 'bold', color: '#FFFFFF', flex: 0 }];
-  if (headerNote) header.push({ type: 'text', text: headerNote, size: 'xs', color: '#FFFFFF', align: 'end', flex: 1 });
+  const header = [{ type: 'text', text: style.tag, size: 'xs', weight: 'bold', color: style.tagColor || '#FFFFFF', flex: 0 }];
+  if (headerNote || style.note) header.push({ type: 'text', text: headerNote || style.note, size: 'xs', color: style.note && !headerNote ? '#BDBDBD' : '#FFFFFF', align: 'end', flex: 1 });
   return { type: 'flex', altText, contents: {
     type: 'bubble', size: 'mega',
     header: { type: 'box', layout: 'horizontal', paddingAll: 'lg', paddingTop: 'md', paddingBottom: 'md',
