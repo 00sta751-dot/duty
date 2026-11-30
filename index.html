@@ -6,9 +6,9 @@
 <meta name="color-scheme" content="light">
 <title>農十六美家｜值班表</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='5' width='26' height='24' rx='6' fill='%23007aff'/%3E%3Cpath d='M8 12h16M11 3v6m10-6v6' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-<meta name="description" content="看班表、換班、公告與活動，都在這裡。">
+<meta name="description" content="看班表、換班、查公布欄，都在這裡。">
 <meta property="og:title" content="農十六美家｜值班表">
-<meta property="og:description" content="看班表、換班、公告與活動，都在這裡。">
+<meta property="og:description" content="看班表、換班、查公布欄，都在這裡。">
 <meta property="og:site_name" content="農十六美家">
 <meta property="og:type" content="website">
 <style>
@@ -1311,7 +1311,101 @@ body .days>.dc.sel{background:transparent}
 @media (width < 600px) and (prefers-contrast:more) {
   .day-detail {border-color:#5e626b;background:#fff}
 }
-</style></head><body>
+/* 空班使用墨綠，保留個人班次的藍色與待回覆的橘色。 */
+.dc .nm.open-shift-mark{width:fit-content;max-width:100%;color:#075e57;background:#e3f3ee;border-radius:4px;font-weight:600}
+.dc .open-shift-mark :is(.sn,.fn,.ic){color:inherit}
+.dc.in-holiday .nm.open-shift-mark :is(.fn,.ic){background:transparent}
+.open-shift-entry{gap:8px}
+.open-shift-link{display:flex;flex:1;align-items:center;gap:9px;min-width:44px;min-height:44px;text-align:start}
+.open-shift-link .main{flex:1}
+.open-shift-share{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:44px;min-width:44px;white-space:normal;color:#075e57}
+.open-shift-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.open-shift-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-inline-start:auto}
+.claim-shift{background:#e3f3ee;color:#075e57;min-height:44px}
+.claim-shift:disabled{background:var(--group-fill);color:var(--label2);opacity:1}
+.claim-reason{flex-basis:100%;font-size:.875rem;color:var(--label2)}
+.claim-copy{line-height:1.55;color:var(--label)}
+@media(max-width:359px){
+  .open-shift-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px}
+  .open-shift-row .open-shift-actions,.open-shift-row .claim-reason{grid-column:2;margin-inline-start:0}
+  .dc .open-shift-mark{gap:0}
+  .dc .open-shift-mark .ic{width:9px;height:13px}
+  .dc .open-shift-mark .sn{font-size:10px;letter-spacing:0}
+}
+
+.store-import{margin-block:14px 22px}
+.store-import-group{border-bottom:1px solid var(--sep);color:var(--label)}
+.store-import-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.store-import-line b,.store-import-line small{display:block}
+.store-import-line small,.store-import-line>span,.store-import-list small{font-size:.875rem;color:var(--label2)}
+.store-import details>summary{min-height:44px;box-sizing:border-box;padding:11px 0;cursor:pointer;overflow-wrap:anywhere;color:var(--accent)}
+.store-import-list{margin:0}.store-import-review{padding:0 0 0 10px;border-left:2px solid var(--sep);margin-bottom:4px}
+.store-import .store-import-raw{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 10px;color:var(--label2)}
+.store-import .store-import-reason{margin:4px 0 8px;color:var(--label);font-weight:600}
+.store-import .store-import-line{display:flex;align-items:center;min-height:48px;padding:8px 0;color:var(--label);list-style:none}
+.store-import-line::-webkit-details-marker{display:none}
+.store-import-line>span:first-child{flex:1;min-width:0}
+.store-import summary.store-import-line::after{content:'';width:7px;height:7px;flex:none;margin:0 4px 0 2px;border:solid var(--label2);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.store-import details[open]>summary.store-import-line::after{transform:rotate(135deg)}
+.store-import-actions{display:flex;gap:12px;flex-wrap:wrap}.store-import .olink{min-height:44px}
+</style>
+<style id="store-board-style">
+.agenda-tools{display:inline-flex;align-items:center;gap:8px}
+#p-board .agenda-tools button{min-width:44px}
+.store-content .area-followup button,.store-content .store-edit{background:transparent}
+.store-content .area-followup button:active,.store-content .store-edit:active{background:#edf3f7}
+#storeBoard{grid-column:1/-1;min-width:0}
+#storeBoard>h2{margin:0 0 8px;color:#515b66;font-size:14px;font-weight:600}
+.store-section{scroll-margin-block-start:16px}
+.store-section+.store-section,.my-cleaning,.store-content,.cleaning-area+.cleaning-area{border-top:1px solid var(--sep)}
+.store-fold,.my-cleaning{display:flex;align-items:center;gap:12px;padding:12px 16px;min-height:52px;cursor:pointer;text-align:left}
+.store-fold{list-style:none}
+.store-fold::-webkit-details-marker{display:none}
+.store-fold>.ic,.my-cleaning>.ic{flex:none;color:#245b84}
+.store-fold .main,.store-content .main{flex:1;min-width:0;white-space:normal}
+.store-fold .main b,.store-content .main b{font-size:16px;line-height:1.45}
+.store-fold .main span,.store-content .main span{font-size:14px;color:#535e68;white-space:normal;line-height:1.55;overflow-wrap:anywhere}
+.store-section[open] .store-fold>.chev{transform:rotate(90deg)}
+.store-fold:active,.my-cleaning:active{background:#f0f4f7}
+.store-content{position:relative;padding:12px 16px 16px}
+.store-content:has(.store-edit){padding-top:48px}
+.store-edit{position:absolute;top:0;right:12px}
+.cleaning-area{padding:12px 0;overflow-wrap:anywhere}
+.cleaning-area h3,.store-hours h3{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:650;line-height:1.5;margin:0}
+.cleaning-area p{margin:4px 0;line-height:1.5}
+.area-task,.store-tool,.area-followup small,.store-empty{color:#535e68}
+.area-people,.area-task,.store-tool,.store-empty{font-size:14px}
+.area-followup{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.area-followup small{font-size:13px}
+.store-content .act,.cleaning-alert .act,.store-form .act{min-width:44px;min-height:44px;padding:6px 9px;color:#095ca8}
+.area-followup .act{margin-left:auto}
+.area-followup .act:disabled{color:#58636d;opacity:1}
+.mine-label{font-size:12px;background:#e8f0f5;color:#254b69;padding:1px 6px;border-radius:5px}
+.store-hours{display:grid;gap:9px}
+.store-rules{list-style:decimal;margin:14px 0 0;padding-inline-start:2.3em}
+.store-rules li{padding:7px 0 7px 4px;line-height:1.6;font-size:15px;white-space:pre-line}
+.store-rules li::marker{color:#4e5b67;font-variant-numeric:tabular-nums;font-weight:600}
+.my-cleaning{font-size:14px;color:#243441;text-decoration:none;gap:8px;min-height:44px}
+.my-cleaning span{flex:none;color:#4e5d68}
+.my-cleaning b{font-weight:620;overflow-wrap:anywhere}
+.my-cleaning>.chev,.store-fold>.chev{margin-inline-start:auto;width:16px;height:16px;flex:none;color:#486479}
+.cleaning-alert .main{min-width:0}
+.cleaning-alert .main b{white-space:normal}
+.cleaning-alert .act{flex:none}
+.store-day .ic{color:#536576}
+.birthday-line .ic,.dc .n .birthday-cake{color:#813554}
+.dc .n .birthday-cake{position:absolute;left:calc(100% - 1px);width:12px;height:12px;top:50%;transform:translateY(-50%);stroke-width:1.9}
+@media(max-width:599px){.dc:has(.birthday-cake):not(.out-month) .n{transform:translateX(-4px)}}
+.source-mark{display:inline-block;align-self:flex-start;font-size:12px;line-height:1.5;color:#305574;background:#eaf2f7;border-radius:4px;padding:1px 5px;margin-top:3px}
+.source-red{color:#803c48;background:#faeff0}
+.store-form{display:grid;gap:12px}
+.store-fields{display:grid;border:0;border-bottom:1px solid var(--sep);padding:12px 0;gap:8px;min-width:0;margin:0}
+.store-fields .act,.store-form>.act{justify-self:start}
+.store-form :is(input,textarea,select){min-height:44px;width:100%;font-size:16px}
+.store-form-error{color:#963630;margin:0}
+@media(min-width:1024px){.store-content{padding-inline:24px}.store-fold{padding:16px 24px}.store-rules{max-width:72ch}.cleaning-area{display:grid;grid-template-columns:minmax(8em,1fr) minmax(10em,1.3fr) minmax(8em,1fr);align-items:center;column-gap:18px}.cleaning-area h3,.cleaning-area .area-task{grid-column:1}.cleaning-area .area-people{grid-column:2;grid-row:1/3}.area-followup{grid-column:3;grid-row:1/3;justify-content:flex-end}}
+</style>
+</head><body>
 <div class="app" id="app" inert>
   <!-- 班表 -->
   <div class="page" id="p-roster">
@@ -1319,7 +1413,9 @@ body .days>.dc.sel{background:transparent}
     <div class="roster-side" id="rosterSide">
       <section class="sec" id="pendSec" hidden><h2>等你核准</h2><div id="pend" class="group"></div></section>
       <section class="sec" id="inboxSec" hidden><h2>有人想跟你換班</h2><div id="inbox" class="sec"></div></section>
+      <div id="cleaningAlerts" class="group" hidden></div>
       <div id="next"></div>
+      <section class="sec" id="openShiftSec" hidden><h2>開放認領的空班</h2><div id="openShiftList" class="group"></div></section>
       <section class="sec" id="coverSec" hidden><h2>有人在找代班</h2><div id="covers" class="group"></div></section>
     </div>
     <section class="sec roster-calendar" id="rosterCalendar">
@@ -1336,9 +1432,10 @@ body .days>.dc.sel{background:transparent}
   </div>
   <!-- 公告 -->
   <div class="page" id="p-board" hidden>
-    <div class="head"><div><h1>公告與活動</h1></div></div>
+    <div class="head"><div><h1>公布欄</h1></div></div>
     <section class="sec"><h2><span>公告</span><button id="addNoteBtn" type="button" aria-label="新增公告" hidden>新增公告</button></h2><div id="notes" class="group"></div></section>
-    <section class="sec"><h2><span>活動</span><button id="addEventBtn" type="button" aria-label="新增活動" hidden>新增活動</button></h2><div id="events" class="group"></div></section>
+    <section class="sec"><h2><span>活動</span><span class="agenda-tools"><button type="button" id="editStoreDates" aria-label="編輯本月行程、壽星與責任秘書" hidden>編輯</button><button id="addEventBtn" type="button" aria-label="新增活動" hidden>新增活動</button></span></h2><div id="events" class="group"></div></section>
+    <section class="sec" id="storeBoard" hidden></section>
   </div>
   <!-- 投票區 -->
   <div class="page" id="p-community" hidden>
@@ -1394,7 +1491,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=55"></script>
-<script src="parse.js?v=55"></script>
-<script src="app.js?v=55"></script>
+<script src="config.js?v=56"></script>
+<script src="parse.js?v=56"></script>
+<script src="app.js?v=56"></script>
 </body></html>
