@@ -74,7 +74,6 @@ button.row:active{background:var(--fill)}
 .act.red{background:rgba(255,59,48,.12);color:var(--red)}
 .shift-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%}
 .shift-actions .act{white-space:nowrap}
-.next .shift-actions .act:not(:first-child){background:transparent;font-weight:500}
 .act:active{transform:scale(.96);opacity:.8}
 .empty{padding:22px 16px;text-align:center;font-size:15px;color:var(--label2)}
 .btn{display:block;width:100%;height:52px;border-radius:26px;background:var(--accent);color:var(--on-accent);font-size:17px;font-weight:600;text-align:center;line-height:52px;text-decoration:none;transition:transform .1s ease-out,opacity .1s}
@@ -85,7 +84,11 @@ button.row:active{background:var(--fill)}
 .btns .btn{flex:1}
 
 /* 下一班：整個畫面最重要的一件事 */
-.next{background:var(--card);border-radius:24px;padding:20px 20px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:14px}
+#next{background:var(--card);box-shadow:var(--outline);border-radius:var(--card-radius)}
+.next{border-radius:inherit;padding:20px 20px 18px;display:flex;flex-direction:column;gap:14px}
+#next a{text-decoration:none;touch-action:manipulation}
+#next a:active,#next summary:active{background-color:var(--group-fill)}
+#next :focus-visible{outline-offset:-2px}
 .next .lab{display:flex;justify-content:space-between;align-items:center;font-size:15px;color:var(--label2)}
 .next .when{font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-soft);height:26px;line-height:26px;padding:0 10px;border-radius:13px}
 .next .big{font-size:40px;line-height:1.05;font-weight:700;letter-spacing:-.03em}
@@ -216,10 +219,11 @@ button.grow:active,.gc:active{background:var(--fill)}
 .fold small{flex:1;font-size:13px;color:var(--label2)}
 .fold .chev{color:var(--label3);transition:transform .25s var(--ease);transform:rotate(90deg)}
 .fold.on .chev{transform:rotate(-90deg)}
-.more{display:flex;align-items:center;justify-content:space-between;width:100%;height:40px;margin:2px 0 -6px;padding:0;border-top:.5px solid var(--sep);font-size:15px;color:var(--accent);font-weight:500}
+.more{display:flex;align-items:center;justify-content:space-between;width:100%;padding:0 var(--card-inset);border-radius:8px;font-size:15px;color:var(--accent);font-weight:500;cursor:pointer;list-style:none}
+.more::-webkit-details-marker{display:none}
 .more .chev{color:var(--accent);transition:transform .25s var(--ease);transform:rotate(90deg)}
-.more.on .chev{transform:rotate(-90deg)}
-.rest{display:flex;flex-direction:column;margin-bottom:-6px}
+[open]>.more .chev{transform:rotate(-90deg)}
+.rest{display:flex;flex-direction:column;padding:0 var(--card-inset) 8px}
 .rrow{display:grid;grid-template-columns:58px 34px 22px 1fr auto;align-items:center;gap:6px;width:100%;height:44px;border-top:.5px solid var(--sep);font-size:15px}
 .rrow b{font-size:17px;font-weight:600}
 .rrow small{font-size:13px;color:var(--label2)}
@@ -602,7 +606,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 .day-detail,#logSecMine{order:2}
 .day-detail{display:flex;flex-direction:column;gap:8px;min-width:0}
 .day-detail:has(#dayh[hidden]){display:none}
-.group,.card,.next,.ccard,.popt,.cstack .empty,.share-calendar{box-shadow:var(--outline);border-radius:var(--card-radius)}
+.group,.card,.ccard,.popt,.cstack .empty,.share-calendar{box-shadow:var(--outline);border-radius:var(--card-radius)}
 .sheet .field :is(input,textarea,select),.sheet .composer-date,.share-presets button{background-color:var(--group-fill)}
 .btn:not(.red,.gray,:disabled){background-color:var(--button-blue)}
 .x,.community-sheet .x{width:var(--control);height:var(--control);border-radius:50%}
@@ -1157,6 +1161,8 @@ body .days>.dc.sel{background:transparent}
 
 /* 下一班的倒數是文字；日期編輯作用於整天的早晚兩列。 */
 .next .when{background:transparent;padding:0;color:var(--label2);font-weight:500}
+.next:has(+details){padding-bottom:0}
+@media(prefers-reduced-motion:reduce){.more .chev{transition:none}}
 .shift-editor{display:grid;gap:12px}
 #dayd>.shift-editor{padding:12px var(--card-inset)}
 #dayd .community-select{background-color:var(--group-fill)}
@@ -1299,7 +1305,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=53"></script>
-<script src="parse.js?v=53"></script>
-<script src="app.js?v=53"></script>
+<script src="config.js?v=54"></script>
+<script src="parse.js?v=54"></script>
+<script src="app.js?v=54"></script>
 </body></html>

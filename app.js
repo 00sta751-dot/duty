@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 53;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 54;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -1151,6 +1151,75 @@ function renderMonthNav() {
   nav.children[2].disabled = ym >= '9999-12';
 }
 
+function shiftDayLink(k, className) {
+  const date = k.slice(0, 10), link = el('a', className);
+  link.href = '#duty-open=day.' + date;
+  link.tabIndex = 0; // WebKit 關閉「Tab 選取連結」時也能逐班移動。
+  link.onclick = event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    calendarEditor = null;
+    highlightedHoliday = '';
+    nextOpen = false;
+    ym = date.slice(0, 7);
+    selDay = date;
+    render();
+    const cell = $('days').querySelector('[data-date="' + date + '"]');
+    cell.focus({preventScroll:true});
+    cell.scrollIntoView({block:'center', inline:'nearest'});
+  };
+  return link;
+}
+
+function renderNextShift(today) {
+  const host = $('next'), [upcoming, ...rest] = myKeys().filter(k => !shiftEnded(k));
+  const lab = el('div', 'lab', '你的下一班');
+  if (!upcoming) {
+    const empty = el('div', 'next');
+    empty.append(lab, el('div', 'big', '沒有排班'));
+    host.replaceChildren(empty);
+    nextOpen = false;
+    return;
+  }
+  const when = k => {
+    const days = (Date.parse(k.slice(0, 10)) - Date.parse(today)) / DAY;
+    return days === 0 ? '今天' : days === 1 ? '明天' : days + ' 天後';
+  };
+  const p = parts(upcoming), card = shiftDayLink(upcoming, 'next');
+  const date = (upcoming.slice(0, 4) === ym.slice(0, 4) ? '' : p.y + ' 年 ') + p.m + ' 月 ' + p.d + ' 日';
+  card.setAttribute('aria-label', '查看 ' + date + '的班');
+  lab.id = 'nextLabel';
+  lab.append(el('span', 'when', when(upcoming)));
+  const big = el('div', 'big', date), shift = el('div', 'shift');
+  big.append(el('small', null, wk(upcoming)));
+  shift.id = 'nextHours';
+  shift.append(shiftIcon(p.s), el('b', null, sName(p.s)), el('span', null, hours(upcoming)));
+  card.setAttribute('aria-describedby', 'nextLabel nextHours');
+  card.append(lab, big, shift);
+  host.replaceChildren(card);
+  if (!rest.length) { nextOpen = false; return }
+
+  const details = el('details'), summary = el('summary', 'more');
+  const title = el('span'), list = el('div', 'rest');
+  summary.append(title, chev());
+  details.append(summary, list);
+  host.append(details);
+  function updateList() {
+    nextOpen = details.open;
+    title.textContent = nextOpen ? '收起' : '之後還有 ' + rest.length + ' 班';
+    if (!nextOpen || list.childElementCount) return;
+    for (const k of rest) {
+      const q = parts(k), link = shiftDayLink(k, 'rrow'), pending = waiting(k);
+      link.append(el('b', null, q.m + '/' + q.d), el('small', null, wk(k)), shiftIcon(q.s),
+        el('span', null, sName(q.s) + ' ' + hours(k)), el('i', pending ? 'wait' : '', pending ? pendingShiftLabel(k) : when(k)));
+      list.append(link);
+    }
+  }
+  details.open = nextOpen;
+  updateList();
+  details.ontoggle = () => { if (details.isConnected) updateList() };
+}
+
 function render() {
   if (!S) return;
   renderTabs();
@@ -1190,27 +1259,7 @@ function render() {
     inbox.append(card);
   });
 
-  // 下一班（點一下展開，看接下來還有哪些班）
-  const nx = $("next"); nx.replaceChildren(); const mineAll = myKeys().filter(k => !shiftEnded(k)), upcoming = mineAll[0];
-  const card = el("div", "next"), lab = el("div", "lab"); lab.append(el("span", null, "你的下一班"));
-  if (upcoming) { const p = parts(upcoming), dayDiff = k => (Date.parse(k.slice(0, 10)) - Date.parse(today)) / DAY, whenTxt = n => n === 0 ? "今天" : n === 1 ? "明天" : n + " 天後";
-    const showShift = k => {
-      calendarEditor = null; nextOpen = false; selDay = k.slice(0, 10); ym = selDay.slice(0, 7); render();
-      revealDayDetail();
-    };
-    lab.append(el("span", "when", whenTxt(dayDiff(upcoming))));
-    const big = el("div", "big", (upcoming.slice(0, 4) === ym.slice(0, 4) ? "" : p.y + " 年 ") + p.m + " 月 " + p.d + " 日"); big.append(el("small", null, wk(upcoming)));
-    const sh = el("div", "shift"); sh.append(shiftIcon(p.s), el("b", null, sName(p.s)), el("span", null, hours(upcoming)));
-    card.append(lab, big, sh);
-    const actions = el("div", "shift-actions");
-    actions.append(act("查看這班", () => showShift(upcoming)));
-    card.append(actions);
-    const rest = mineAll.slice(1);
-    if (rest.length) { const tg = el("button", "more" + (nextOpen ? " on" : "")); tg.append(el("span", null, nextOpen ? "收起" : "之後還有 " + rest.length + " 班"), chev()); tg.setAttribute("aria-expanded", nextOpen ? "true" : "false"); tg.onclick = () => { nextOpen = !nextOpen; render() }; card.append(tg);
-      if (nextOpen) { const ul = el("div", "rest"); rest.forEach(k => { const q = parts(k), r = el("button", "rrow"), w = waiting(k); r.append(el("b", null, q.m + "/" + q.d), el("small", null, wk(k)), shiftIcon(q.s), el("span", null, sName(q.s) + " " + hours(k)), el("i", w ? "wait" : "", w ? pendingShiftLabel(k) : whenTxt(dayDiff(k))));
-          r.onclick = () => showShift(k); ul.append(r) }); card.append(ul) } }
-  } else { card.append(lab, el("div", "big", "沒有排班")); }
-  nx.append(card);
+  renderNextShift(today);
 
   // 有人在找代班
   const cv = $("covers"); cv.replaceChildren(); const openC = S.covers.filter(c => c.state === "open" && c.from !== me && R[c.k] === c.from && !shiftEnded(c.k)); $("coverSec").hidden = !openC.length;
@@ -3552,7 +3601,7 @@ function tourSteps(state) {
     steps.push({id, tab, title, body, selector, ripple, since});
   }
   add('welcome', 'roster', '從 LINE 群組開值班表', '不用註冊。第一次點連結或卡片，選自己的名字等澤君核准。', '#title');
-  add('next', 'roster', '你的下一班', '哪天值班、幾點開始都在這裡。點「查看這班」看當天安排。', '#next .next');
+  add('next', 'roster', '你的下一班', '點這張卡片，就會跳到月曆上的那一天，展開當天的早晚班。', '#next .next');
   add('calendar', 'roster', '在月曆找自己的班', '太陽是早班，月亮是晚班。藍色的是你的班。', '#days .dc.me');
   add('day', 'roster', '點日期，看誰值班', '早晚班人名都在這。點「分享值班提醒」就能選日期傳到群組。', '#dayd', true);
   add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .pick-colleagues .row', true);
