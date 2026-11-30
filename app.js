@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 33;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 34;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -1273,49 +1273,174 @@ function shareText(value, fallback = '', order = false) {
   return (order ? mealText(value) : value).trim().replace(/\s+/g, ' ') || fallback;
 }
 
-function buildShareCard(type, record) {
-  const actions = { poll: '去投票', order: '去點餐', event: '看活動', notice: '看公告', swap: '去回覆' };
-  if (!Object.prototype.hasOwnProperty.call(actions, type) || !record || !validSharedId(record.id) ||
-      !/^[\w-]+$/.test(CFG.liffId || '')) return null;
-  // 從公開的 LIFF 入口重新組網址，避免把當前登入頁的查詢參數帶出去。
-  const uri = 'https://liff.line.me/' + CFG.liffId + '?open=' + type + '&id=' + encodeURIComponent(record.id);
-  let title, detail;
-  if (type === 'poll' || type === 'order') {
-    const order = type === 'order';
-    title = shareText(record.title, order ? '店內點餐' : '店內投票', order);
-    const deadline = record.until ? communityTime({ until: record.until }) : '';
-    detail = [order ? shareText(record.shop, '', true) : record.multi ? '可複選' : '選一個', deadline].filter(Boolean).join('・') || '選擇這次的餐點';
-  } else if (type === 'event') {
-    title = shareText(record.name, '店內活動');
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(record.date) ? mdw(record.date) : '';
-    detail = [date, shareText(record.time), shareText(record.place)].filter(Boolean).join('・') || '查看活動內容';
-  } else if (type === 'notice') {
-    title = shareText(record.title, '店內公告');
-    detail = Array.from(shareText(record.body, '查看公告內容')).slice(0, 60).join('');
-  } else {
-    const name = shareText(record.from, '同事');
-    const shift = k => /^\d{4}-\d{2}-\d{2}\|(am|pm)$/.test(k) ? full(k) : '待確認的班';
-    if (record.b) {
-      title = name + '想跟你換班';
-      detail = shift(record.a) + ' ⇄ ' + shift(record.b);
-    } else {
-      title = name + '想用 ' + shift(record.a) + '跟你換';
-      detail = Array.from(shareText(record.note)).slice(0, 30).join('');
-      actions.swap = '挑一班給他';
-    }
+const shareStyles = {
+  poll:   { tag: '店內投票', color: '#7043B5', button: '去投票' },
+  order:  { tag: '店內點餐', color: '#AC4708', button: '我要點餐' },
+  event:  { tag: '店內活動', color: '#217447', button: '看活動' },
+  notice: { tag: '店內公告', color: '#B63843', button: '看公告' },
+  swap:   { tag: '換班邀請', color: '#205FB5', button: '挑一班換給他' }
+};
+
+// 同時限制通知長度與 Flex 資料量。保留完整字元，在支援的 LINE 版本也保留整組 emoji。
+function shareClip(text, limit) {
+  if (text.length <= limit) return text;
+  const parts = typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' }).segment(text) : text;
+  let kept = '';
+  for (const part of parts) {
+    const glyph = typeof part === 'string' ? part : part.segment;
+    if (kept.length + glyph.length >= limit) break;
+    kept += glyph;
   }
-  const body = [{ type: 'text', text: title, weight: 'bold', size: 'lg', color: '#18212C', wrap: true }];
-  if (detail) body.push({ type: 'text', text: detail, size: 'sm', color: '#52606C', wrap: true });
-  return {
-    type: 'flex', altText: title + '・' + actions[type],
-    contents: {
-      type: 'bubble',
-      body: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'xl', spacing: 'md', contents: body },
-      footer: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'xl', paddingTop: '0px', contents: [
-        { type: 'button', style: 'primary', height: 'sm', color: '#165FC3', action: { type: 'uri', label: actions[type], uri } }
-      ] }
+  return kept.trimEnd() + '…';
+}
+
+function shareHasPrice(text) {
+  if (mealText(text) !== text) return true;
+  const money = /價格|價錢|定價|單價|售價|總價|特價|金額|餐費|費用|預算|[台臺]幣|美[金元]|港[幣元]|日[幣圓]|人民幣|[¥￥$€£]|\b(?:NTD|TWD|USD|HKD|JPY|RMB)\b/i;
+  const payment = /(?:收現|收費|報名費|車資|獎金|訂金|押金|現金|付現|付款|實收|補貼|補助|折抵)\D{0,8}[\d零一二兩三四五六七八九十百千萬壹貳參肆伍陸柒捌玖拾佰仟]/;
+  if (money.test(text) || payment.test(text) || /\d\s*\/\s*[份杯碗盒客人位]|\d\s*塊(?:含|起|整|就|左右)/.test(text)) return true;
+  // 「每份 120 附湯」的數字後面可以接任意備註；另辨認日期、時間和明確的數量單位。
+  const quoted = /(?:[每一][份杯碗盒客人位]|便當|套餐|午餐|餐點|咖啡|紅茶|飲料)\s*(?:收|付|約|只要|要價)?\s*:?\s*(?:\d+(?:[.,]\d+)*|[零一二兩三四五六七八九]*[十百千萬][零一二兩三四五六七八九十百千萬]*)/g;
+  const quantityOrTime = /^\s*(?:[份杯碗盒票個人種道顆張組樓號點時刻分秒年月日週天]|[/:.-]\d)/;
+  for (const match of text.matchAll(quoted)) {
+    if (!quantityOrTime.test(text.slice(match.index + match[0].length))) return true;
+  }
+  return false;
+}
+
+function shareField(value, fallback, excerpt = false) {
+  const safe = shareText(value);
+  if (!safe) return fallback;
+  const check = safe.normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g, '');
+  const audience = /結果|票數|誰投|投給|票選名單|投票紀錄|投票明細/;
+  const visibility = /能看|可以看|可看|看[得不見到出]|可見|查[看閱詢]|可查|開[放啟]|閱覽|公開|顯示|僅|只有|只限|只供/;
+  // 先檢查完整欄位，敏感資訊在摘要末端時也得換掉整段。
+  if (!shareText(check) || shareHasPrice(check) ||
+      /匿名|undefined|null|NaN/.test(check) || (audience.test(check) && visibility.test(check))) return fallback;
+  const display = excerpt
+    ? value.trim().split(/\r\n|[\r\n\u2028\u2029]/).slice(0, 2).map(line => shareText(line)).join('\n')
+    : safe;
+  return shareClip(display.replace(/[!！]+/g, ' ').trim() || fallback, 180);
+}
+
+function shareDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(value + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return '';
+  return (date.getUTCMonth() + 1) + '/' + date.getUTCDate() + '（' + WD[date.getUTCDay()] + '）';
+}
+
+function shareShift(key) {
+  if (typeof key !== 'string') return '';
+  const match = /^(\d{4}-\d{2}-\d{2})\|(am|pm)$/.exec(key);
+  const date = match && shareDate(match[1]);
+  return date ? date + sName(match[2]) : '';
+}
+
+function shareDeadline(until) {
+  if (!Number.isSafeInteger(until) || until <= 0) return '';
+  const date = new Date(until);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(/\s+/g, ' ');
+}
+
+function shareLine(text, maxLines = 1, color = '#292929') {
+  return { type: 'text', text, size: 'sm', color, wrap: true, maxLines };
+}
+function shareRow(label, value, lines = 1) {
+  return { type: 'box', layout: 'horizontal', spacing: 'md', contents: [
+    { ...shareLine(label, 1, '#626262'), flex: 0 },
+    { ...shareLine(value, lines), flex: 1 }
+  ] };
+}
+function sharePanel(contents) {
+  return { type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: 'lg',
+    backgroundColor: '#F5F5F5', cornerRadius: 'md', contents };
+}
+
+function buildShareCard(type, record) {
+  if (!Object.prototype.hasOwnProperty.call(shareStyles, type) || !record || !validSharedId(record.id) ||
+      !/^[\w-]+$/.test(CFG.liffId || '')) return null;
+  const uri = 'https://liff.line.me/' + CFG.liffId + '?open=' + type + '&id=' + encodeURIComponent(record.id);
+  if (uri.length > 1000) return null;
+
+  const style = shareStyles[type];
+  const details = [];
+  const divider = { type: 'separator', color: '#E0E0E0' };
+  let title, previewAction, previewSubject, previewEnd = '', headerNote = '', button = style.button;
+  if (type === 'poll' || type === 'order') {
+    const poll = type === 'poll';
+    title = shareField(record.title, poll ? '請選出你的偏好' : '一起訂餐');
+    const deadline = shareDeadline(record.until);
+    const deadlineRow = shareRow('截止', record.closed ? '已截止，可點開查看' : deadline || '由發起人截止');
+    previewAction = record.closed ? (poll ? '查看已截止的投票' : '查看已截止的點餐') : (poll ? '請投票' : '請點餐');
+    if (deadline && !record.closed) previewEnd = '（' + deadline + ' 截止）';
+    if (poll) {
+      headerNote = [record.multi ? '可複選' : '單選', record.publicNames === false ? '不公開名字' : ''].filter(Boolean).join('・');
+      const options = Array.isArray(record.options) ? record.options : [];
+      const list = options.slice(0, 3).map((option, i) => shareRow(String(i + 1),
+        shareField(typeof option === 'string' ? option : option?.label, '選項 ' + (i + 1))));
+      if (options.length > 3) list.push(shareLine('…等 ' + options.length + ' 個選項', 1, '#626262'));
+      if (!list.length) list.push(shareLine('點開投票看選項'));
+      details.push(sharePanel([shareLine('選項', 1, '#626262'), ...list]), deadlineRow);
+    } else {
+      const count = Array.isArray(record.items) ? record.items.length : 0;
+      details.push(shareRow('店家', shareField(record.shop, '請見點餐頁'), 2),
+        shareRow('菜單', count ? '可選 ' + count + ' 種' : '點開查看餐點'), divider, deadlineRow);
     }
-  };
+  } else if (type === 'event') {
+    title = shareField(record.name, '店裡的活動安排');
+    const date = shareDate(record.date);
+    details.push(sharePanel([shareRow('日期', date || '日期待確認'),
+      shareRow('時間', shareField(record.time, '時間待確認'), 2)]),
+      shareRow('地點', shareField(record.place, '請見活動頁'), 2));
+    previewAction = '看活動';
+    if (date) previewEnd = '（' + date.replace(/（.）$/, '') + '）';
+  } else if (type === 'notice') {
+    title = shareField(record.title, '給同事的提醒');
+    const excerpt = typeof record.body === 'string' && record.body.trim()
+      ? shareField(record.body, '點開公告看完整內容。', true) : '這則公告只有標題。';
+    details.push(divider, shareRow('摘要', excerpt, 2));
+    previewAction = '看公告';
+  } else {
+    const name = shareField(record.from, '同事');
+    const offered = shareShift(record.a);
+    const shifts = [shareRow('他的班', offered || '班次待確認')];
+    title = name + '想跟你換班';
+    previewAction = '';
+    previewSubject = name;
+    previewEnd = offered ? '想用 ' + offered + '跟你換班' : '想跟你換班';
+    if (record.b) {
+      button = '回覆換班';
+      const requested = shareShift(record.b);
+      shifts.push(shareRow('你的班', requested || '班次待確認'));
+      previewEnd = offered && requested ? '想用 ' + offered + '換你的 ' + requested + '，請回覆換班' : previewEnd + '，請回覆';
+    } else {
+      previewEnd += '，請挑一班或婉拒';
+    }
+    details.push(sharePanel(shifts));
+    if (typeof record.note === 'string' && record.note.trim()) details.push(shareRow('附言', shareField(record.note, '請見換班頁'), 2));
+    details.push(shareLine(record.b ? '確認這兩班能不能對調，再選同意或拒絕。' :
+      '從自己的班裡挑一班跟他換。不方便的話，也可以拒絕。', 3, '#525252'));
+  }
+
+  const prefix = previewAction ? previewAction + '：' : '';
+  const altText = prefix + shareClip(previewSubject || title, 100 - prefix.length - previewEnd.length) + previewEnd;
+  const header = [{ type: 'text', text: style.tag, size: 'xs', weight: 'bold', color: '#FFFFFF', flex: 0 }];
+  if (headerNote) header.push({ type: 'text', text: headerNote, size: 'xs', color: '#FFFFFF', align: 'end', flex: 1 });
+  return { type: 'flex', altText, contents: {
+    type: 'bubble', size: 'mega',
+    header: { type: 'box', layout: 'horizontal', paddingAll: 'lg', paddingTop: 'md', paddingBottom: 'md',
+      spacing: 'sm', backgroundColor: style.color, contents: header },
+    body: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'lg', spacing: 'lg', contents: [
+      { ...shareLine(title, 3), size: 'xl', weight: 'bold' }, ...details
+    ] },
+    footer: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'lg', paddingTop: '0px', contents: [
+      { type: 'button', style: 'primary', height: 'sm', color: style.color, action: { type: 'uri', label: button, uri } }
+    ] }
+  } };
 }
 
 async function copyShareLink(uri, type) {
