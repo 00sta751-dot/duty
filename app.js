@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 36;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 37;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -1576,6 +1576,12 @@ async function copyOrderText(x) {
   catch (e) { open({ t: 'copyOrder', text, title: '給店家的訂單文字' }) }
 }
 function drawCommunity(sb, v, head) {
+  if (v.t === 'copyOrder' && v.lineLogin) {
+    head(v.title, '這台電腦要先用 LINE 登入一次，之後按分享就會直接跳出 LINE 選人，傳出去是卡片。');
+    sb.append(communityButton('用 LINE 登入', () => { try { liff.login({ redirectUri: location.href.split('#')[0] }) } catch (e) { toast('LINE 登入沒有開啟，請改用下方連結') } }));
+    const text = communityInput('area', '分享連結', null, v.text); text.readOnly = true; text.rows = 3; text.onclick = () => text.select();
+    sb.append(field('先不登入：複製這個連結貼到 LINE（不會有卡片）', text)); return;
+  }
   if (v.t === 'copyOrder') {
     head(v.title, v.reason ? v.reason + '。請選取下方連結並手動複製' : '複製沒有成功，請長按下方文字選取並複製');
     const text = communityInput('area', v.shareLink ? '分享連結' : '訂單文字', null, v.text); text.readOnly = true; text.rows = v.shareLink ? 3 : 12; text.onclick = () => text.select(); sb.append(field('可長按選取', text)); return;
@@ -1981,6 +1987,12 @@ async function shareRecord(type, record) {
       }
     } catch (e) {
       if (e && (e.name === 'AbortError' || /cancel(?:led|ed)?|user abort/i.test(e.code || e.message || ''))) return;
+    }
+    // 電腦瀏覽器只是還沒用 LINE 登入過：先給登入（一次就好），登入後再按分享就會跳 LINE 選人、傳卡片。
+    if (!pickerAttempted && !liffInitFailed && typeof liff !== 'undefined' && typeof liff.isInClient === 'function' && !liff.isInClient() &&
+        typeof liff.isLoggedIn === 'function' && !liff.isLoggedIn() && typeof liff.login === 'function') {
+      open({ t: 'copyOrder', title: '用 LINE 傳卡片', text: message.contents.footer.contents[0].action.uri, shareLink: true, lineLogin: true });
+      return;
     }
     const browser = window.matchMedia?.('(pointer: coarse)').matches ? '這個瀏覽器' : '這台電腦的瀏覽器';
     await copyShareLink(message.contents.footer.contents[0].action.uri, type,
