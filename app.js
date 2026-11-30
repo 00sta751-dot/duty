@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 45;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 46;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -469,7 +469,7 @@ function readPublicCache() {
     return clean;
   } catch (e) { return null }
 }
-function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "listView", "dayh", "dayd", "editBar", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "listView", "dayh", "dayd", "editBar", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
   S = confirmedState = null; me = ''; ym = ''; selDay = ''; rosterRetry = null;
   pendingQuick.clear(); quickIssues.clear();
@@ -980,6 +980,7 @@ function drawSheet() {
   if (v.composing && v.t === 'order' && S.orders.some(order => order.id === v.id && !order.closed)) return;
   sb.replaceChildren();
   sheet.classList.toggle("community-sheet", communityViews.includes(v.t));
+  sheet.classList.toggle("detail-sheet", ['poll', 'order', 'orderEdit'].includes(v.t));
   sheet.classList.toggle("board-sheet", ['notice','event','addNote','addEvent'].includes(v.t));
   const rosterSheet = v.t === 'rosterImport' || v.t === 'rosterUndo';
   const monthSheet = v.t === 'rosterDelete' || v.t === 'rosterRestore';
@@ -1941,33 +1942,112 @@ function drawSwap(sb, v, head) {
 /* ---------- 投票點餐 ---------- */
 let communityHistory = false;
 const communityViews = ['addPoll', 'addOrder', 'poll', 'order', 'orderEdit', 'copyOrder'];
-function communityTime(x) { return x.closed ? '已截止' : x.until ? new Date(x.until).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' 截止' : '手動截止' }
+const communityClock = new Intl.DateTimeFormat('en-GB', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Taipei'
+});
+function communityTime(x) {
+  if (x.closed) return '已截止';
+  if (!x.until) return '由發起人截止';
+  const end = new Date(x.until);
+  if (!Number.isFinite(end.getTime())) return '截止時間待確認';
+  const {year, month, day, hour, minute} = Object.fromEntries(communityClock.formatToParts(end).map(p => [p.type,p.value]));
+  const dateKey = [year, month, day].join('-'), today = todayStr();
+  const tomorrow = new Date(now() + DAY + 8 * 3600000).toISOString().slice(0, 10);
+  const date = dateKey === today ? '今天' : dateKey === tomorrow ? '明天' :
+    (year === today.slice(0, 4) ? '' : year + '/') + Number(month) + '/' + Number(day);
+  return date + ' ' + hour + ':' + minute + ' 截止';
+}
 function communityButton(text, fn, cls) { const b = el('button', 'btn' + (cls ? ' ' + cls : ''), text); b.onclick = fn; return b }
+
+function communityCard({ x, t, done }) {
+  const poll = t === 'poll';
+  const card = el('button', 'ccard ' + t + (x.closed ? ' ended' : done ? '' : ' todo'));
+  card.setAttribute('data-community-key', t + '/' + x.id);
+  const kind = el('span', 'ccard-kind');
+  kind.append(icon(poll ? 'poll' : 'meal'), el('span', '', poll ? '投票' : '點餐'));
+  const top = el('div', 'ccard-top');
+  top.append(kind, el('span', 'ccard-time', communityTime(x)));
+
+  let status = poll ? '你還沒投' : '你還沒點';
+  if (done && poll) {
+    const labels = (x.myChoices || []).map(i => x.options[i]?.label).filter(Boolean);
+    status = labels.length ? '你投了 ' + labels.join('、') : '你已投票';
+  } else if (done) {
+    const line = x.lines.find(l => l.name === me);
+    status = line ? '你點了 ' + line.quantities.reduce((sum, q) => sum + q, 0) + ' 份' : '你已點餐';
+  } else if (x.closed) status = poll ? '你沒有投票' : '你沒有點餐';
+
+  const foot = el('div', 'ccard-foot');
+  const state = el('span', 'ccard-state ' + (done ? 'done' : x.closed ? '' : 'go'), status);
+  const participants = el('span', 'ccard-meta', poll ? x.voters + ' 人已投' : x.lines.length + ' 人已點');
+  foot.append(state, participants);
+  const title = el('div', 'ccard-heading');
+  title.append(el('b', 'ccard-title', x.title), chev());
+  card.append(top, title, foot);
+  card.onclick = () => open({ t, id: x.id });
+  return card;
+}
 function renderCommunity() {
   const page = $('communityList'); if (!page) return;
+  const focused = document.activeElement?.getAttribute('data-community-key');
   const create = $('communityCreate'); create.replaceChildren();
-  if (S.editor) { const mk = (t, fn) => { const b = el('button', 'cnew'); b.append(el('span', null, t)); b.setAttribute('aria-label', t); b.onclick = fn; return b }; create.append(mk('發起投票', () => open({ t: 'addPoll' })), mk('發起點餐', () => open({ t: 'addOrder' }))) }
-  const list = (S.polls || []).map(x => ({ x, t: 'poll' })).concat((S.orders || []).map(x => ({ x, t: 'order' })));
-  const live = list.filter(v => !v.x.closed).sort((a, b) => (a.x.until || Infinity) - (b.x.until || Infinity) || b.x.at - a.x.at);
+  if (S.editor) {
+    for (const [t, label] of [['addPoll','發起投票'], ['addOrder','發起點餐']]) {
+      const button = el('button', 'cnew');
+      button.setAttribute('data-community-key', t);
+      button.append(el('span', '', label)); button.onclick = () => open({ t });
+      create.append(button);
+    }
+  }
+  const list = (S.polls || []).map(x => ({ x, t: 'poll', done: x.voted }))
+    .concat((S.orders || []).map(x => ({ x, t: 'order', done: x.ordered })));
+  const live = list.filter(v => !v.x.closed)
+    .sort((a, b) => (a.x.until || Infinity) - (b.x.until || Infinity) || b.x.at - a.x.at);
   const past = list.filter(v => v.x.closed).sort((a, b) => b.x.at - a.x.at);
-  const entry = ({ x, t }) => {
-    const poll = t === 'poll', done = poll ? x.voted : x.ordered, card = el('button', 'ccard' + (x.closed ? ' ended' : done ? '' : ' todo'));
-    const kind = el('span', 'ccard-kind'); kind.append(icon(poll ? 'poll' : 'meal'), el('span', null, poll ? '投票' : '點餐'));
-    const top = el('div', 'ccard-top'); top.append(kind, el('span', 'ccard-time', x.closed ? '已截止' : x.until ? communityTime(x) : ''));
-    const myLine = poll ? null : x.lines.find(l => l.name === me);
-    const mine = poll ? (x.myChoices && x.myChoices.length ? '你投了 ' + x.myChoices.map(i => x.options[i] ? x.options[i].label : '').filter(Boolean).join('、') : '你投過了')
-      : myLine ? '你點了 ' + myLine.quantities.reduce((n, q) => n + q, 0) + ' 份' : '';
-    const foot = el('div', 'ccard-foot'); foot.append(el('span', 'ccard-meta', poll ? x.voters + ' 人已投' : x.count + ' 份'));
-    foot.append(x.closed ? el('span', 'ccard-state', '看結果') : done ? el('span', 'ccard-state done', mine) : el('span', 'ccard-state go', poll ? '去投票' : '去點餐'));
-    card.append(top, el('b', 'ccard-title', x.title), foot); card.onclick = () => open({ t, id: x.id }); return card;
+  $('communitySummary').textContent = live.length ? live.length + ' 筆進行中' : '';
+  page.replaceChildren();
+  if (!live.length) {
+    const empty = el('div', 'community-empty');
+    empty.append(icon('poll'), el('b', '', '目前沒有進行中的投票或點餐'));
+    empty.append(el('span', '', past.length ? '之前的投票和訂單可以在下方查看。' :
+      S.editor ? '用上方的按鈕發起第一筆。' : '同事發起後，就能在這裡投票或點餐。'));
+    page.append(empty);
+  } else {
+    for (const done of [false, true]) {
+      const records = live.filter(v => Boolean(v.done) === done);
+      const group = el('section', 'community-group' + (records.length ? '' : ' is-empty'));
+      const label = el('h2', 'community-heading-list', done ? '你已回覆' : '待你回覆');
+      label.append(el('small', '', String(records.length)));
+      group.append(label);
+      if (records.length) {
+        const rows = el('div', 'community-rows');
+        for (const record of records) rows.append(communityCard(record));
+        group.append(rows);
+      } else {
+        group.append(el('p', 'community-group-empty', done ? '投完票或送出訂單後，會移到這裡。' : '進行中的投票和點餐，你都回覆了。'));
+      }
+      page.append(group);
+    }
+  }
+  const history = $('communityPast'), toggle = $('communityToggle');
+  history.replaceChildren();
+  toggle.hidden = !past.length; toggle.className = 'fold' + (communityHistory ? ' on' : '');
+  toggle.setAttribute('aria-expanded', String(communityHistory)); toggle.setAttribute('aria-controls', 'communityPast');
+  toggle.replaceChildren(el('span', '', '已結束'), el('small', '', past.length + ' 筆'), chev());
+  toggle.onclick = () => {
+    communityHistory = !communityHistory;
+    toggle.classList.toggle('on', communityHistory);
+    toggle.setAttribute('aria-expanded', String(communityHistory));
+    history.hidden = !communityHistory;
   };
-  page.replaceChildren(); live.forEach(v => page.append(entry(v)));
-  if (!live.length) page.append(el('div', 'empty', list.length ? '目前沒有進行中的投票或點餐' : '同事發起投票或點餐後，就會出現在這裡'));
-  const history = $('communityPast'), toggle = $('communityToggle'); history.replaceChildren();
-  toggle.hidden = !past.length; toggle.className = 'fold' + (communityHistory ? ' on' : ''); toggle.setAttribute('aria-expanded', String(communityHistory));
-  toggle.replaceChildren(el('span', null, '已結束'), el('small', null, past.length + ' 筆'), chev());
-  toggle.onclick = () => { communityHistory = !communityHistory; renderCommunity() }; history.hidden = !communityHistory;
-  past.forEach(v => history.append(entry(v)));
+  history.hidden = !past.length || !communityHistory;
+  for (const record of past) history.append(communityCard(record));
+  if (focused) focusCommunityCard(focused);
+}
+function focusCommunityCard(key) {
+  const cards = $('p-community').querySelectorAll('[data-community-key]');
+  const target = Array.from(cards).find(node => node.getAttribute('data-community-key') === key);
+  if (target && !target.closest('[hidden]')) target.focus({preventScroll:true});
 }
 function communityInput(type, label, max, value) {
   const node = input(type, '', max); if (value != null) node.value = value; node.setAttribute('aria-label', label); return node;
@@ -2011,23 +2091,25 @@ function parseMenu(text) {
 }
 
 function composerList(poll, changed) {
-  const group = el('div', 'group'), rows = [], limit = poll ? 12 : 30, noun = poll ? '選項' : '品項';
+  const group = el('div', 'group composer-items'), rows = [], limit = poll ? 12 : 30, noun = poll ? '選項' : '品項';
   const values = () => rows.map(r => (poll ? r.node.value : menuItemName(r.node.value)).trim()).filter(Boolean);
   function sync() {
     if (rows.length < limit && rows[rows.length - 1].node.value.trim()) append('');
     const count = values().length;
-    rows.forEach(({ node, remove }, i) => {
+    rows.forEach(({ node, remove, number }, i) => {
       const label = noun + ' ' + (i + 1);
+      number.textContent = String(i + 1);
       node.setAttribute('aria-label', label);
-      node.placeholder = poll ? label : i === 0 ? '輸入菜名，或貼上多行菜單' : '下一道菜名';
-      remove.hidden = count <= 2 || !node.value.trim(); remove.setAttribute('aria-label', '移除' + label);
+      node.placeholder = poll ? (i < 2 ? '填寫選項' : '新增選項') : i === 0 ? '輸入菜名或貼上菜單' : '新增品項';
+      remove.hidden = count <= (poll ? 2 : 1) || !node.value.trim(); remove.setAttribute('aria-label', '移除' + label);
     });
     changed();
   }
   function append(value) {
     const row = el('div', 'row composer-line'), node = communityInput('text', noun, 80, value);
-    const remove = el('button', 'composer-remove', '−'), entry = { row, node, remove };
-    rows.push(entry); row.append(remove, node); group.append(row);
+    const number = el('span', 'composer-number'); number.setAttribute('aria-hidden', 'true');
+    const remove = el('button', 'composer-remove', '−'), entry = { row, node, remove, number };
+    rows.push(entry); row.append(number, node, remove); group.append(row);
     node.enterKeyHint = 'next';
     node.oninput = sync;
     node.onkeydown = event => {
@@ -2077,147 +2159,219 @@ function composerSwitch(label, initial, onChange) {
   return { row, value: () => on };
 }
 
+// 用門市時間排截止，即使發起人手機用其他時區也得到同一個時段。
 function composerDeadline(changed) {
   const section = el('section', 'sec'), choices = el('div', 'composer-choices');
   const custom = communityInput('datetime-local', '截止時間');
-  let selected = 0, shown = [];
-  custom.hidden = true; custom.className = 'composer-date'; custom.oninput = changed;
-  const value = () => selected === 'custom' ? new Date(custom.value).getTime() : selected;
+  let selected, presets = [], manual = false;
+  const times = () => {
+    const stamp = now(), midnight = Date.parse(todayStr() + 'T00:00:00+08:00');
+    return [12,15,18,20,36,39,42].map(hour => ({
+      hour: hour % 24, time: midnight + hour * 3600000,
+      label: (hour >= 24 ? '明天 ' : '今天 ') + hour % 24 + ':00'
+    })).filter(slot => slot.time > stamp);
+  };
+  const value = () => selected === 'custom' ? Date.parse(custom.value + '+08:00') : selected;
   function paint() {
-    const stamp = now(), date = new Date(stamp);
-    const at = (days, hour) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, hour).getTime();
-    const options = [['不設（我手動截止）', 0], ['今天 12:00', at(0, 12)], ['今天 18:00', at(0, 18)], ['明天 12:00', at(1, 12)], ['自訂', 'custom']]
-      .filter(([, time]) => !time || time === 'custom' || time > stamp);
-    if (options.length !== shown.length || options.some(([, time], i) => time !== shown[i][1])) {
+    const slots = times();
+    const options = slots.filter(slot => slot.label.startsWith('今天') || slot.hour === 12 || slot.time === selected)
+      .map(slot => [slot.label, slot.time]);
+    options.push(['自訂時間', 'custom'], ['手動截止', 0]);
+    if (options.length !== presets.length || options.some(([label,time], i) => label !== presets[i][0] || time !== presets[i][1])) {
       choices.replaceChildren(...options.map(([label, time]) => {
         const b = el('button', '', label);
-        b.onclick = () => { selected = time; custom.hidden = time !== 'custom'; paint(); changed() };
+        b.onclick = () => {
+          selected = time; manual = true; custom.hidden = selected !== 'custom';
+          paint(); changed();
+          if (!custom.hidden) custom.focus({preventScroll:true});
+        };
         return b;
       }));
-      shown = options;
+      presets = options;
     }
-    shown.forEach(([, time], i) => {
+    presets.forEach(([, time], i) => {
       const b = choices.children[i];
-      b.classList.toggle('on', time === selected); b.setAttribute('aria-pressed', String(time === selected));
+      b.classList.toggle('on', time === selected);
+      b.setAttribute('aria-pressed', String(time === selected));
     });
   }
+  const nextSlot = hour => times().find(s => s.hour === hour).time;
+  const suggest = time => { if (!manual) { selected = time; paint() } };
+  custom.hidden = true; custom.className = 'composer-date'; custom.oninput = changed;
+  selected = (times().find(s => s.label === '今天 18:00' || s.label === '今天 20:00') || times()[0]).time;
   paint(); section.append(el('h4', null, '截止時間'), choices, custom);
-  return { section, value, paint };
+  return { section, value, paint, nextSlot, suggest };
 }
 
 function drawComposer(sb, v, head) {
   const poll = v.t === 'addPoll', heading = poll ? '發起投票' : '發起點餐';
-  head(heading);
-  const scroll = el('fieldset', 'composer-scroll'), title = communityInput('area', poll ? '題目' : '標題', 60);
+  const scroll = el('fieldset', 'composer-scroll'), edit = el('div', 'composer-page'), settings = el('div', 'composer-page');
   scroll.setAttribute('aria-label', heading);
-  title.className = 'composer-title'; title.placeholder = poll ? '想問大家什麼？' : '這次想吃什麼？'; title.rows = 1;
-  /* 標題太長就自動換行長高，不要在一行裡被切掉；不能打換行，按 Enter 跳到下一格 */
-  const fitTitle = () => { if (/\n/.test(title.value)) title.value = title.value.replace(/\s*\n+\s*/g, ' '); title.style.height = 'auto'; title.style.height = title.scrollHeight + 'px' };
-  title.addEventListener('input', fitTitle); title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const next = scroll.querySelector('input:not([type=checkbox])'); if (next) next.focus() } }); setTimeout(fitTitle, 0);
+  edit.setAttribute('data-compose-step', '1'); settings.setAttribute('data-compose-step', '2');
+  scroll.append(edit, settings);
+  const title = communityInput('area', poll ? '題目' : '標題', 60);
+  title.id = 'compose-title'; title.className = 'composer-title'; title.rows = 1; title.enterKeyHint = 'next';
+  title.placeholder = poll ? '例如：尾牙想吃哪家？' : '例如：週五午餐';
+  const titleLabel = el('label', 'composer-label', poll ? '題目' : '點餐標題'); titleLabel.htmlFor = title.id;
+  const intro = el('div', 'composer-intro'); intro.append(titleLabel, title);
+  const details = el('div', 'composer-fields'), extra = el('div','composer-extra');
+  details.append(intro); edit.append(details);
   const desc = communityInput('area', poll ? '說明' : '給大家的備註', 600);
-  desc.rows = 2; desc.placeholder = poll ? '補充題目的背景' : '給大家的點餐提醒'; desc.hidden = true;
-  const more = textLink('加說明', () => {
+  desc.hidden = true; desc.rows = 2; desc.placeholder = poll ? '補充題目的背景' : '給大家的點餐提醒';
+  const more = textLink(poll ? '加說明' : '加點餐提醒', () => {
     more.hidden = true; desc.hidden = false; more.setAttribute('aria-expanded', 'true'); desc.focus();
-  }); more.setAttribute('aria-expanded', 'false');
-  const intro = el('div', 'composer-intro'); intro.append(title, more, desc); scroll.append(intro);
-  const hint = el('span', 'foot'), submit = el('button', 'btn obar-btn', heading);
-  hint.setAttribute('role', 'status');
-  const bar = el('div', 'obar composer-bar'); bar.append(hint, submit);
-  let list, deadline, shop, multi, names, attempt = null;
+  });
+  more.setAttribute('aria-expanded', 'false');
+
+  const review = el('div', 'composer-summary'), reviewTitle = el('strong'), reviewCount = el('span');
+  review.append(reviewTitle, reviewCount); settings.append(review);
+  const hint = el('span', 'foot'), primary = el('button', 'btn obar-btn');
+  const back = textLink('上一步', () => showStep(1)), bar = el('div', 'obar composer-bar');
+  hint.setAttribute('role', 'status'); bar.append(back, hint, primary);
+  let step = 1, list, shop, multi, names, attempt = null;
+  const deadline = composerDeadline(validate);
+  const cleanTitle = () => (poll ? title.value : mealText(title.value)).trim();
   function validate() {
-    if (attempt) {
-      submit.disabled = !!v.sending;
-      hint.textContent = v.sending ? '' : '重試會送出原內容';
-      return true;
-    }
-    const entries = list.values(), end = deadline.value();
+    if (attempt) { primary.disabled = !!v.sending; return true }
+    const entries = list.values(), until = deadline.value();
     let message = '';
-    if (!(poll ? title.value : mealText(title.value)).trim()) message = poll ? '先寫下想問的事' : '先寫點餐標題';
+    if (!cleanTitle()) message = poll ? '先寫下題目' : '先寫點餐標題';
     else if (entries.length < (poll ? 2 : 1)) message = poll ? (entries.length ? '再加一個選項' : '請填兩個選項') : '先加一道菜';
-    else if (new Set(entries).size !== entries.length) message = poll ? '選項名稱重複了' : '菜名重複了';
-    else if (end !== 0 && (!Number.isFinite(end) || end <= now())) message = '請選未來的截止時間';
-    hint.textContent = message || entries.length + (poll ? ' 個選項' : ' 道菜');
-    submit.disabled = !!message || !!v.sending;
+    else if (new Set(entries).size !== entries.length) message = poll ? '請修改重複的選項' : '請修改重複的菜名';
+    else if (step === 2 && until !== 0 && (!Number.isFinite(until) || until <= now())) message = '請選未來的截止時間';
+    hint.textContent = message || (step === 1 ? entries.length + (poll ? ' 個選項' : ' 道菜') : '');
+    primary.disabled = !!message || !!v.sending;
     return !message;
   }
-  list = composerList(poll, () => { if (deadline) validate() });
-  deadline = composerDeadline(validate);
+  list = composerList(poll, () => { if (list) validate() });
+  function fitTitle() {
+    if (/\n/.test(title.value)) title.value = title.value.replace(/\s*\n+\s*/g, ' ');
+    title.style.height = 'auto';
+    if (title.scrollHeight) title.style.height = title.scrollHeight + 'px';
+  }
   title.oninput = validate;
+  title.addEventListener('input', fitTitle);
+  title.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault(); list.group.querySelectorAll('input')[0].focus();
+    }
+  };
   if (!poll) {
-    const date = new Date(now());
-    if (date.getHours() >= 14) date.setDate(date.getDate() + 1);
-    title.value = (date.getMonth() + 1) + '/' + date.getDate() + ' 午餐';
-    const meals = ['午餐', '晚餐', '下午茶'], seg = el('div', 'seg');
-    const syncMeals = () => {
+    const meals = [['午餐', 12], ['下午茶', 15], ['晚餐', 18]], seg = el('div', 'seg');
+    seg.setAttribute('role','group'); seg.setAttribute('aria-label','用餐時段');
+    const autoTitle = (meal, time) => {
+      const d = new Date(time + 8 * 3600000);
+      return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + meal;
+    };
+    let lastSuggested = '';
+    function setMeal(meal, hour) {
+      const previous = title.value.trimEnd(), time = deadline.nextSlot(hour);
+      if (!previous || previous === lastSuggested) title.value = autoTitle(meal, time);
+      else {
+        const next = /午餐|晚餐|下午茶/.test(previous) ?
+          previous.replace(/(午餐|晚餐|下午茶)(?!.*(?:午餐|晚餐|下午茶))/, meal) : previous + ' ' + meal;
+        if (next.length > 60) { toast('標題最多 60 個字'); return }
+        title.value = next;
+      }
+      deadline.suggest(time); lastSuggested = autoTitle(meal, time);
+      fitTitle(); syncMeals(); validate();
+    }
+    function syncMeals() {
       const matches = title.value.match(/午餐|晚餐|下午茶/g), current = matches && matches[matches.length - 1];
-      meals.forEach((meal, i) => {
+      meals.forEach(([meal], i) => {
         const b = seg.children[i]; b.classList.toggle('on', meal === current); b.setAttribute('aria-pressed', String(meal === current));
       });
-    };
-    meals.forEach(meal => {
-      const b = el('button', '', meal);
-      b.onclick = () => {
-        const old = title.value.trimEnd(), matches = old.match(/午餐|晚餐|下午茶/g);
-        if (matches) {
-          const previous = matches[matches.length - 1], start = old.lastIndexOf(previous);
-          title.value = old.slice(0, start) + meal + old.slice(start + previous.length);
-        } else title.value = old ? old + ' ' + meal : meal;
-        if (title.value.length > 60) { title.value = old; toast('標題最多 60 個字'); }
-        syncMeals(); validate();
-      }; seg.append(b);
+    }
+    meals.forEach(([meal, hour]) => {
+      const b = el('button', '', meal); b.onclick = () => setMeal(meal, hour); seg.append(b);
     });
-    title.oninput = () => { syncMeals(); validate() }; syncMeals();
-    scroll.append(seg);
-    shop = communityInput('text', '店家', 80); shop.placeholder = '店家（選填）';
-    const shopGroup = el('div', 'group'), shopRow = el('div', 'row composer-line');
-    shopRow.append(shop); shopGroup.append(shopRow); scroll.append(shopGroup);
+    const hour = new Date(now() + 8 * 3600000).getUTCHours();
+    const nextMeal = meals.find(([, cutoff]) => cutoff > hour) || meals[0];
+    title.oninput = () => { syncMeals(); validate() };
+    setMeal(...nextMeal);
+    const shopField = el('label', 'composer-shop');
+    shop = communityInput('text', '店家', 80); shop.placeholder = '輸入店名';
+    shopField.append(el('span', 'composer-label', '店家（選填）'), shop);
+    details.append(seg); extra.append(shopField);
   }
-  const section = el('section', 'sec');
-  section.append(el('h4', null, poll ? '選項' : '菜單'));
+  const section = el('section', 'sec composer-menu');
+  section.append(el('h4', null, poll ? '投票選項' : '菜單'));
   if (!poll && S.recentMenus && S.recentMenus.length) {
-    const previous = el('div', 'group composer-history');
-    const toggle = textLink('用上次的菜單', () => {
-      previous.hidden = !previous.hidden; toggle.setAttribute('aria-expanded', String(!previous.hidden));
-    });
-    toggle.setAttribute('aria-expanded', 'false'); previous.hidden = true;
-    S.recentMenus.forEach(menu => {
-      const b = el('button', 'row', menu.shop ? menu.shop + ' · ' + menu.title : menu.title);
-      b.onclick = () => { list.replace(menu.items); previous.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
-      previous.append(b);
-    });
-    section.append(toggle, previous);
+    const recent = el('div', 'composer-recent'), buttons = el('div');
+    recent.append(el('span', '', '帶入最近菜單'), buttons);
+    const menus = S.recentMenus.filter((menu, i, all) => !all.slice(0, i).some(m =>
+      (m.shop || m.title) === (menu.shop || menu.title) && JSON.stringify(m.items) === JSON.stringify(menu.items)));
+    for (const menu of menus) {
+      const sameShop = menus.filter(m => m.shop && m.shop === menu.shop);
+      const name = sameShop.length > 1 ? menu.shop + ' · ' + menu.title : menu.shop || menu.title;
+      const b = el('button', '', name);
+      b.setAttribute('aria-label', '帶入' + name + '的菜單，' + menu.items.length + ' 道菜');
+      b.title = menu.items.join('、');
+      b.onclick = () => {
+        shop.value = menu.shop || ''; list.replace(menu.items);
+        toast('已帶入' + (menu.shop || menu.title) + '的 ' + menu.items.length + ' 道菜');
+      };
+      buttons.append(b);
+    }
+    section.append(recent);
   }
-  section.append(list.group); scroll.append(section);
+  section.append(list.group);
+  if (!poll) section.append(el('p', 'foot', '整份菜單可直接貼入，一行一道菜'));
+  extra.append(more, desc); edit.append(section, extra);
+  settings.append(deadline.section);
   if (poll) {
-    const switches = el('div', 'group'), note = el('p', 'foot composer-privacy', '不公開名字');
+    const options = el('section', 'sec'), switches = el('div', 'group');
+    const note = el('p', 'foot composer-privacy', '不公開名字');
     note.hidden = true;
     multi = composerSwitch('可以選好幾個', false);
     names = composerSwitch('顯示誰投了什麼', true, on => { note.hidden = on });
-    switches.append(multi.row, names.row, note); scroll.append(switches);
+    switches.append(multi.row, names.row, note);
+    options.append(el('h4', null, '投票方式'), switches); settings.append(options);
   }
-  scroll.append(deadline.section);
-  submit.onclick = async () => {
+
+  function showStep(n, focus = true) {
+    step = n; edit.hidden = n !== 1; settings.hidden = n !== 2;
+    back.hidden = n === 1;
+    head(heading, n === 1 ? (poll ? '1 / 2　題目與選項' : '1 / 2　店家與菜單') :
+      (poll ? '2 / 2　確認投票設定' : '2 / 2　確認收單時間'));
+    if (n === 2) {
+      reviewTitle.textContent = cleanTitle();
+      reviewCount.textContent = (shop && shop.value.trim() ? mealText(shop.value.trim()) + ' · ' : '') +
+        list.values().length + (poll ? ' 個選項' : ' 道菜');
+      deadline.paint();
+    }
+    primary.textContent = n === 1 ? '下一步' : poll ? '開放投票' : '開始收單';
+    validate(); scroll.scrollTop = 0;
+    if (focus) {
+      const target = n === 1 ? edit : settings;
+      target.tabIndex = -1; target.focus({preventScroll:true});
+      if (n === 1) fitTitle();
+    }
+  }
+  primary.onclick = async () => {
     if (v.sending || !validate()) return;
+    if (step === 1) { showStep(2); return }
     if (!attempt) {
       const entries = list.values();
-      attempt = { title: title.value.trim(), desc: desc.value.trim(), until: deadline.value() || '', op: opId() };
+      attempt = { title: cleanTitle(), desc: desc.value.trim(), until: deadline.value() || '', op: opId() };
       if (poll) Object.assign(attempt, { options: entries, multi: multi.value(), publicNames: names.value() });
-      else Object.assign(attempt, { title: mealText(attempt.title), desc: mealText(attempt.desc), shop: mealText(shop.value.trim()), items: entries.map(name => ({ name })) });
+      else Object.assign(attempt, { desc: mealText(attempt.desc), shop: mealText(shop.value.trim()), items: entries.map(name => ({ name })) });
     }
-    scroll.disabled = true;
+    scroll.disabled = true; back.disabled = true;
     let reason = '', uncertain = false;
-    const result = await communitySubmit(v.t, attempt, poll ? '投票已發起' : '點餐已發起', submit, null, (message, unknown) => {
+    const result = await communitySubmit(v.t, attempt, poll ? '投票已發起' : '點餐已發起', primary, null, (message, unknown) => {
       reason = message; uncertain = unknown;
     });
     if (!result && view === v) {
-      $('ss').textContent = uncertain ? reason + '，送出結果尚未確認。' : reason;
-      if (!uncertain) { attempt = null; scroll.disabled = false }
+      $('ss').textContent = reason;
+      if (uncertain) { hint.textContent = '用原內容確認'; primary.textContent = '確認上次送出' }
+      else { attempt = null; scroll.disabled = false; back.disabled = false }
       validate();
     }
   };
   v.refreshDeadline = () => { if (!scroll.disabled) deadline.paint(); validate() };
-  sb.append(scroll, bar); validate();
-  if (window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) title.focus({ preventScroll: true });
+  sb.append(scroll, bar); showStep(1, false); setTimeout(fitTitle, 0);
+  if (window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) title.focus({preventScroll:true});
 }
 async function communitySubmit(action, extra, success, button, destination, onFailure) {
   const v = view; if (!v || v.sending) return false; v.sending = true;
@@ -2308,25 +2462,97 @@ function orderApply(x, who, quantities, note) {
   x.missing = S.orderParticipants ? S.orderParticipants.filter(n => !x.lines.some(line => line.name === n))
     : (x.missing || []).filter(n => n !== who);
 }
-function orderSteppers(x, quantities, onChange) {
-  const group = el('div', 'group');
-  x.items.forEach((it, i) => {
-    const stepper = el('div', 'community-stepper'), value = el('output', null, String(quantities[i])), minus = el('button', '', '−'), plus = el('button', '', '+');
-    value.setAttribute('aria-live', 'polite');
-    minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
-    const r = row('community-item', [main(it.name), stepper]);
-    const sync = () => { value.textContent = String(quantities[i]); minus.disabled = quantities[i] === 0; plus.disabled = quantities[i] === 9; r.classList.toggle('picked', quantities[i] > 0); onChange() };
-    minus.onclick = () => { if (quantities[i] > 0) quantities[i]--; sync() }; plus.onclick = () => { if (quantities[i] < 9) quantities[i]++; sync() }; stepper.append(minus, value, plus); group.append(r); sync();
+function orderSteppers(x, quantities, onEdit) {
+  const menu = el('div', 'group omenu');
+  x.items.forEach((item, i) => {
+    const stepper = el('div', 'ostep community-stepper'), value = el('output');
+    const minus = el('button', 'ostep-b', '−'), plus = el('button', 'ostep-b', '+');
+    minus.setAttribute('aria-label', item.name + ' 減一份');
+    plus.setAttribute('aria-label', item.name + ' 加一份');
+    value.setAttribute('aria-label', item.name + ' 份數');
+    const itemRow = row('oitem', [main(item.name), stepper]);
+    const paint = () => {
+      value.textContent = String(quantities[i]);
+      minus.disabled = quantities[i] === 0; plus.disabled = quantities[i] === 9;
+      stepper.classList.toggle('on', quantities[i] > 0);
+      itemRow.classList.toggle('picked', quantities[i] > 0);
+    };
+    const change = delta => {
+      quantities[i] = Math.min(9, Math.max(0, quantities[i] + delta));
+      paint(); onEdit();
+    };
+    minus.onclick = () => change(-1); plus.onclick = () => change(1);
+    stepper.append(minus, value, plus); menu.append(itemRow); paint();
   });
-  return group;
+  return menu;
 }
 function textLink(text, fn, cls) { const b = el('button', 'olink' + (cls ? ' ' + cls : ''), text); b.onclick = fn; return b }
-function communityManagement(sb, x, poll) {
+function communityManagement(parent, v, x, poll) {
   if (!x.manage) return;
+  const box = el('details', 'detail-management'), noun = poll ? '投票' : '點餐';
+  const summary = el('summary', null, noun + '管理');
+  summary.append(chev()); box.open = !!v.managementOpen;
+  box.ontoggle = () => { if (box.isConnected) v.managementOpen = box.open };
   const actions = el('div', 'olinks'), suffix = poll ? 'Poll' : 'Order';
-  actions.append(textLink(x.closed ? '重新開放' : poll ? '截止投票' : '截止收單', () => communitySubmit((x.closed ? 'reopen' : 'close') + suffix, { id: x.id }, x.closed ? '已重新開放，改為手動截止' : '已截止', null, { t: poll ? 'poll' : 'order', id: x.id })));
+  const share = recordShareButton(poll ? 'poll' : 'order', x.id);
+  if (share) actions.append(share);
+  actions.append(textLink(x.closed ? '重新開放' : poll ? '截止投票' : '截止收單', () =>
+    communitySubmit((x.closed ? 'reopen' : 'close') + suffix, { id: x.id }, x.closed ? '已重新開放，改為手動截止' : '已截止', null, { t: poll ? 'poll' : 'order', id: x.id, managementOpen: true })));
   actions.append(textLink('刪除', () => open({ t: 'del', kind: 'del' + suffix, id: x.id, name: x.title }), 'red'));
-  sb.append(actions);
+  box.append(summary, actions);
+  if (poll) box.append(el('p', 'detail-caption', x.missing.length ? '還沒投：' + x.missing.join('、') : '大家都投了'));
+  parent.append(box);
+}
+function detailHeading(parent, title, count) {
+  const header = el('div', 'detail-heading');
+  header.append(el('h4', null, title));
+  if (count) header.append(el('span', null, count));
+  parent.append(header);
+}
+function drawPollDetail(parent, footer, v, x) {
+  if (x.closed) v.draftEdited = false;
+  const confirmed = x.myChoices || [];
+  const mine = confirmed.map(i => x.options[i]?.label).filter(Boolean).join('、');
+  const heading = el('section', 'detail-section');
+  detailHeading(heading, x.closed ? '投票結果' : x.multi ? '複選投票' : '單選投票', x.voters + ' 人已投');
+  const hint = x.closed ? (mine ? '你投了 ' + mine : '你沒有投票')
+    : x.multi ? '可以選好幾個，選好再送出' : '點一下就投票，截止前可以改選';
+  heading.append(el('p', 'detail-caption', hint + (x.publicNames ? '' : '・不公開名字')));
+  if (!x.closed && mine) heading.append(el('p', 'detail-mine', '你投了 ' + mine));
+  const selected = x.multi && v.draftEdited ? v.sel : new Set(confirmed), list = el('div', 'popts');
+  v.sel = x.multi ? selected : null;
+  x.options.forEach((option, i) => {
+    const on = selected.has(i), button = el('button', 'popt' + (on ? ' on' : '') + (x.multi ? ' multi' : ''));
+    button.disabled = x.closed;
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-label', option.label);
+    button.setAttribute('aria-description', option.count + ' 票，' + option.percent + '%' + (confirmed.includes(i) ? '，你投的選項' : ''));
+    const track = el('span', 'popt-track'), fill = el('i', 'popt-fill');
+    fill.style.width = option.percent + '%'; track.append(fill);
+    const num = el('span', 'popt-num');
+    num.append(el('b', null, option.percent + '%'), el('small', null, option.count + ' 票'));
+    button.append(el('span', 'popt-mark'), el('span', 'popt-label', option.label), num, track);
+    button.onclick = () => {
+      if (x.multi) {
+        v.draftEdited = true; on ? selected.delete(i) : selected.add(i); drawSheet();
+      } else if (on && x.voted) toast('你已經選這個了');
+      else quick('votePoll', { id: x.id, choices: [i] }, (x.voted ? '已改投「' : '已投給「') + option.label + '」');
+    };
+    const wrap = el('div', 'popt-wrap'); wrap.append(button);
+    if (option.names?.length) wrap.append(el('p', 'popt-names', option.names.join('、')));
+    list.append(wrap);
+  });
+  heading.append(list); parent.append(heading);
+  if (footer) {
+    const choices = [...selected].sort((a, b) => a - b);
+    const changed = JSON.stringify(choices) !== JSON.stringify([...confirmed].sort((a, b) => a - b));
+    const submit = communityButton(x.voted ? (changed ? '送出改票' : '已投票') : '送出投票',
+      () => quick('votePoll', { id: x.id, choices }, '已投票'), 'obar-btn queue-submit');
+    submit.disabled = !choices.length || !changed;
+    const count = el('b', null, '已選 ' + choices.length + ' 項');
+    count.setAttribute('aria-live', 'polite');
+    footer.append(count, submit); footer.classList.toggle('idle', submit.disabled);
+  }
 }
 function orderText(x) {
   const lines = x.items.filter(v => v.count).map(v => v.name + ' × ' + v.count);
@@ -2355,41 +2581,27 @@ function drawCommunity(sb, v, head) {
   }
   if (v.t === 'addPoll' || v.t === 'addOrder') { drawComposer(sb, v, head); return }
   const poll = v.t === 'poll', x = (poll ? S.polls || [] : S.orders || []).find(x => x.id === v.id);
-  if (poll || v.t === 'order') v.scrollNode = sb;
   if (!x) { sb.classList.remove('dock-body'); head('這筆已不存在', '請關閉面板，重新選擇'); return }
   let footer;
-  if (v.t === 'order' && !x.closed) {
+  const dock = (!x.closed && (v.t === 'order' || (poll && x.multi))) ||
+    (v.t === 'orderEdit' && (v.proxy ? x.manage : !x.closed));
+  sb.classList.toggle('dock-body', dock);
+  if (dock) {
     const content = el('div', 'order-scroll');
-    footer = el('div', 'obar'); sb.append(content, footer); sb = v.scrollNode = content;
-  } else sb.classList.remove('dock-body');
-  head(x.title, communityTime(x) + '・' + x.by + ' 發起');
-  if (poll || v.t === 'order') { const share = recordShareButton(v.t, x.id); if (share) sb.append(share) }
+    footer = el('div', 'obar'); sb.append(content, footer); sb = content;
+  }
+  v.scrollNode = sb;
+  head(x.title);
+  const kind = poll ? '投票' : x.shop && !x.title.includes(x.shop) ? x.shop : '點餐';
+  const meta = $('ss');
+  [kind, communityTime(x), x.by + ' 發起'].forEach((text, i) => {
+    meta.append(el('span', 'detail-meta', (i ? '・' : '') + text));
+  });
   const issue = quickIssues.get((poll ? 'polls' : 'orders') + '/' + x.id);
   if (issue && v.t !== 'orderEdit') showQuickIssue(sb, issue, x);
+  if (v.t !== 'orderEdit') communityManagement(sb, v, x, poll);
   if (x.desc) sb.append(el('p', 'community-description', x.desc));
-  if (poll) {
-    if (x.closed) v.draftEdited = false;
-    const myVote = (x.myChoices || []).map(i => x.options[i]?.label).filter(Boolean).join('、');
-    const votingStatus = x.closed ? (myVote ? '你投了 ' + myVote : '你沒有投票') : (x.multi ? '可以選好幾個' : '選一個');
-    sb.append(el('p', 'foot', votingStatus + '・' + x.voters + ' 人已投' + (x.publicNames ? '' : '・不公開名字')));
-    const selected = x.multi && v.draftEdited ? v.sel : new Set(x.myChoices || []), list = el('div', 'popts');
-    v.sel = x.multi ? selected : null;
-    x.options.forEach((option, i) => {
-      const on = selected.has(i), b = el('button', 'popt' + (on ? ' on' : '') + (x.multi ? ' multi' : '')); b.disabled = x.closed; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', option.label);
-      const fill = el('i', 'popt-fill'); fill.style.width = option.percent + '%';
-      const num = el('span', 'popt-num'); num.append(el('b', null, option.percent + '%'), el('small', null, option.count + ' 票'));
-      b.append(fill, el('span', 'popt-mark'), el('span', 'popt-label', option.label), num);
-      b.onclick = x.multi ? () => { v.draftEdited = true; on ? selected.delete(i) : selected.add(i); drawSheet() }
-        : () => { if (on && x.voted) { toast('你已經選這個了'); return } quick('votePoll', { id: x.id, choices: [i] }, x.voted ? '已改投「' + option.label + '」' : '已投給「' + option.label + '」') };
-      const wrap = el('div', 'popt-wrap'); wrap.append(b);
-      if (option.names && option.names.length) wrap.append(el('p', 'popt-names', option.names.join('、')));
-      list.append(wrap);
-    }); sb.append(list);
-    if (x.multi && !x.closed) { const cs = Array.from(selected).sort((a, b) => a - b), changed = JSON.stringify(cs) !== JSON.stringify((x.myChoices || []).slice().sort((a, b) => a - b));
-    const submit = communityButton(!x.voted ? '送出投票' : changed ? '送出改票' : '已投票', () => { if (!cs.length) { communityError('請至少選一個'); return } quick('votePoll', { id: x.id, choices: cs }, '已投票') }, 'queue-submit'); submit.disabled = !!x.voted && !changed; sb.append(submit) }
-    if (x.manage) sb.append(el('p', 'foot', x.missing.length ? '還沒投：' + x.missing.join('、') : '大家都投了'));
-    communityManagement(sb, x, true); return;
-  }
+  if (poll) { drawPollDetail(sb, footer, v, x); return }
   if (v.t === 'orderEdit') {
     const proxy = !!v.proxy;
     head(proxy ? '代點／改單' : '我的點餐', x.title + '・' + communityTime(x));
@@ -2405,53 +2617,91 @@ function drawCommunity(sb, v, head) {
     }
     const editPerson = () => {
       const target = proxy ? select.value : me;
-      body.replaceChildren();
+      body.replaceChildren(); footer.replaceChildren();
+      footer.hidden = !target;
       if (!target) return;
       const old = x.lines.find(v => v.name === target), quantities = x.items.map((it, i) => old ? old.quantities[i] || 0 : 0);
-      const summary = el('p', 'community-total'), update = () => { summary.textContent = '已選 ' + quantities.reduce((a, b) => a + b, 0) + ' 份' };
-      const group = orderSteppers(x, quantities, update);
       const note = communityInput('text', '點餐備註', 200, old ? old.note : ''); note.placeholder = '飯少、不要辣';
-      const submit = communityButton('送出點餐', () => { const qs = quantities.slice(), nt = note.value.trim(), who = target; view = { t: 'order', id: x.id }; quick(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: who, quantities: qs, note: nt }, qs.some(q => q > 0) ? '已幫 ' + who + ' 點好' : '已取消 ' + who + ' 的點餐') });
-      body.append(group, summary, field('備註（可空）', note), el('p', 'foot', '每項最多 9 份，全部歸零再送出即可取消。'), submit); update();
+      const submit = communityButton('送出點餐', () => {
+        view = { t: 'order', id: x.id };
+        quick(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: target, quantities: quantities.slice(), note: note.value.trim() },
+          quantities.some(Boolean) ? '已幫 ' + target + ' 點好' : '已取消 ' + target + ' 的點餐');
+      }, 'obar-btn queue-submit');
+      const summary = el('b'); summary.setAttribute('aria-live', 'polite');
+      const update = () => {
+        const count = quantities.reduce((a, b) => a + b, 0);
+        summary.textContent = '已選 ' + count + ' 份';
+        submit.disabled = old ? quantities.every((q, i) => q === old.quantities[i]) && note.value.trim() === old.note : !count;
+        submit.textContent = old && !count ? '取消這筆點餐' : '送出點餐';
+        footer.classList.toggle('idle', submit.disabled);
+      };
+      note.oninput = update;
+      body.append(orderSteppers(x, quantities, update), field('備註（選填）', note));
+      footer.append(summary, submit); update();
     }; select.onchange = editPerson; editPerson(); sb.append(body); return;
   }
-  if (x.shop) sb.append(el('p', 'foot', '店家：' + x.shop));
+  const layout = el('div', 'order-layout'), summary = el('section', 'detail-section order-summary');
+  const mineLine = x.lines.find(line => line.name === me);
   if (!x.closed) {
-    const mineLine = x.lines.find(l => l.name === me), base = x.items.map((it, i) => mineLine ? mineLine.quantities[i] || 0 : 0), q = v.q = v.draftEdited ? v.q : base.slice();
-    if (!v.draftEdited) v.note = mineLine ? mineLine.note : '';
-    const menu = el('div', 'group omenu'), bar = footer, sum = el('b'), submit = el('button', 'btn obar-btn queue-submit');
-    const note = communityInput('text', '點餐備註', 200, v.note); note.className = 'onote'; note.placeholder = '備註（飯少、不要辣）';
-    const update = () => { const cnt = q.reduce((a, b) => a + b, 0), changed = JSON.stringify(q) !== JSON.stringify(base) || note.value.trim() !== (mineLine ? mineLine.note : '');
-      sum.textContent = '已選 ' + cnt + ' 份'; submit.textContent = !mineLine ? '送出' : cnt ? (changed ? '送出修改' : '已點好') : '取消點餐'; submit.disabled = mineLine ? !changed : !cnt; bar.classList.toggle('idle', submit.disabled) };
-    x.items.forEach((it, i) => {
-      const st = el('div', 'ostep'), minus = el('button', 'ostep-b', '−'), val = el('output', null, ''), plus = el('button', 'ostep-b', '+');
-      minus.setAttribute('aria-label', it.name + ' 減一份'); plus.setAttribute('aria-label', it.name + ' 加一份');
-      const r = row('oitem', [main(it.name), st]);
-      const sync = () => { val.textContent = String(q[i]); st.classList.toggle('on', q[i] > 0); r.classList.toggle('picked', q[i] > 0); minus.disabled = q[i] === 0; plus.disabled = q[i] === 9; update() };
-      minus.onclick = () => { v.draftEdited = true; if (q[i] > 0) q[i]--; sync() }; plus.onclick = () => { v.draftEdited = true; if (q[i] < 9) q[i]++; sync() }; st.append(minus, val, plus); menu.append(r); sync();
-    });
+    const editor = el('section', 'detail-section order-editor');
+    detailHeading(editor, '選餐點', x.items.length + ' 個品項');
+    const base = x.items.map((item, i) => mineLine?.quantities[i] || 0);
+    const q = v.q = v.draftEdited ? v.q : base.slice();
+    if (!v.draftEdited) v.note = mineLine?.note || '';
+    const sum = el('b'), submit = el('button', 'btn obar-btn queue-submit');
+    sum.setAttribute('aria-live', 'polite');
+    const note = communityInput('text', '點餐備註', 200, v.note);
+    note.className = 'onote'; note.placeholder = '例如：飯少、不要辣';
+    const update = () => {
+      const count = q.reduce((a, b) => a + b, 0);
+      const changed = JSON.stringify(q) !== JSON.stringify(base) || note.value.trim() !== (mineLine?.note || '');
+      sum.textContent = '已選 ' + count + ' 份';
+      submit.textContent = !mineLine ? '送出' : count ? (changed ? '送出修改' : '已點好') : '取消點餐';
+      submit.disabled = mineLine ? !changed : !count;
+      footer.classList.toggle('idle', submit.disabled);
+    };
+    const menu = orderSteppers(x, q, () => { v.draftEdited = true; update() });
     note.oninput = () => { v.draftEdited = true; v.note = note.value; update() };
     note.oncompositionstart = () => { v.composing = true };
     note.oncompositionend = () => {
       v.composing = false; note.oninput();
       if (view === v) drawSheet();
     };
-    menu.append(note);
-    submit.onclick = () => { const qs = q.slice(), nt = note.value.trim(); quick('submitOrder', { id: x.id, name: me, quantities: qs, note: nt }, qs.some(n => n > 0) ? '點好了' : '已取消點餐') };
-    bar.append(sum, submit); sb.append(menu); update();
+    submit.onclick = () => quick('submitOrder', { id: x.id, name: me, quantities: q.slice(), note: note.value.trim() },
+      q.some(n => n > 0) ? '點好了' : '已取消點餐');
+    editor.append(menu, field('備註（選填）', note));
+    footer.append(sum, submit); update(); layout.append(editor);
+  } else {
+    delete v.q; v.draftEdited = false;
+    if (mineLine) sb.append(el('p', 'detail-mine', '你點了 ' + mineLine.quantities.reduce((a, b) => a + b, 0) + ' 份'));
   }
-  const title = el('div', 'ohead'); title.append(el('h4', null, '大家點的'), el('span', null, x.count ? x.count + ' 份' : '還沒有人點'));
-  sb.append(title);
-  const picked = x.items.filter(it => it.count > 0);
-  if (picked.length) { const chips = el('div', 'osum'); picked.forEach(it => { const c = el('span'); c.append(el('span', null, it.name), el('b', null, '×' + it.count)); chips.append(c) }); sb.append(chips) }
-  if (x.lines.length) { const people = el('div', 'group opeople');
-    x.lines.forEach(line => {
-      const r = el('div', 'operson'), info = el('div'); info.append(el('b', null, line.name), el('p', null, x.items.map((it, i) => line.quantities[i] ? it.name + (line.quantities[i] > 1 ? ' ×' + line.quantities[i] : '') : '').filter(Boolean).join('、') + (line.note ? '（' + line.note + '）' : '')));
+  detailHeading(summary, '訂單彙總', x.lines.length + ' 人・' + x.count + ' 份');
+  const picked = x.items.filter(item => item.count);
+  if (picked.length) {
+    const totals = el('div', 'osum');
+    for (const item of picked) {
+      const line = el('span'); line.append(el('span', null, item.name), el('b', null, '×' + item.count)); totals.append(line);
+    }
+    summary.append(totals);
+  } else summary.append(el('p', 'detail-caption', x.closed ? '這次沒有收到訂單' : '還沒有人點餐'));
+  if (x.manage) {
+    const tools = el('div', 'order-tools');
+    tools.append(textLink('複製訂單給店家', () => copyOrderText(x)), textLink('幫別人點', () => open({ t: 'orderEdit', id: x.id, proxy: true })));
+    summary.append(tools);
+  }
+  if (x.lines.length) {
+    detailHeading(summary, '每人點餐');
+    const people = el('div', 'group opeople');
+    for (const line of x.lines) {
+      const r = el('div', 'operson'), info = el('div');
+      const items = x.items.map((it, i) => line.quantities[i] ? it.name + (line.quantities[i] > 1 ? ' ×' + line.quantities[i] : '') : '').filter(Boolean);
+      info.append(el('b', null, line.name), el('p', null, items.join('、') + (line.note ? '（' + line.note + '）' : '')));
       r.append(info); people.append(r);
-    }); sb.append(people) }
-  sb.append(el('p', 'foot', x.missing.length ? '還沒點：' + x.missing.join('、') : '大家都點了'));
-  if (x.manage) { const links = el('div', 'olinks'); links.append(textLink('幫別人點', () => open({ t: 'orderEdit', id: x.id, proxy: true })), textLink('複製訂單給店家', () => copyOrderText(x))); sb.append(links) }
-  communityManagement(sb, x, false);
+    }
+    summary.append(people);
+  }
+  summary.append(el('p', 'detail-caption', x.missing.length ? '還沒點：' + x.missing.join('、') : '大家都點了'));
+  layout.append(summary); sb.append(layout);
 }
 
 const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1, rosterImport: 1, rosterUndo: 1, rosterDelete: 1, rosterRestore: 1, holidayEdit: 1, dayReminders: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
@@ -2511,6 +2761,9 @@ function open(v) {
   if (!sheet.contains(document.activeElement)) $("sx").focus({preventScroll:true});
 }
 function close() {
+  const communityOrigin = S && tab === 'community' && view && (
+    ['poll','order','orderEdit'].includes(view.t) ? (view.t === 'orderEdit' ? 'order' : view.t) + '/' + view.id :
+    ['addPoll','addOrder'].includes(view.t) ? view.t : null);
   const returnToShare = view?.t === 'shareDays' && view.base === selDay && tab === 'roster';
   const fromCard = view?.boardOrigin && S && tab === 'board' && (S.events || []).find(e => e.id === view.id);
   if (fromCard && sharedEventEnded(fromCard)) boardHistoryOpen = true;
@@ -2519,6 +2772,7 @@ function close() {
     const source = Array.from($('events').querySelectorAll('button')).find(b => b.getAttribute('data-event-id') === fromCard.id);
     source?.scrollIntoView({block:'center'}); source?.focus({preventScroll:true});
   }
+  if (communityOrigin) focusCommunityCard(communityOrigin);
   if (returnToShare) $('dayd').querySelectorAll('.day-share')[0]?.focus({preventScroll:true});
 }
 scrim.onclick = close; $("sx").onclick = close;
