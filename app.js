@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 51;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 52;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -90,9 +90,7 @@ function followSharedLink() {
   if (ownSwap) histOpen = true;
   if (page === 'community' && item?.closed) communityHistory = true;
   setTab(page, true);
-  if (day && page === 'roster') {
-    $("dayh").scrollIntoView({ block: window.innerWidth < 960 ? "start" : "nearest" });
-  }
+  if (day && page === 'roster') revealDayDetail();
   if (dates) open(dates.length === 1 ? { t: 'day', ds: dates[0] } : { t: 'sharedDays', days: dates });
   else if (!item) toast(label + '已找不到，請向分享的人確認');
   else if (type === 'swap' && item.from !== me && item.to !== me) toast('這筆申請只有換班雙方可以開啟');
@@ -147,6 +145,7 @@ const waiting = (k, exceptId) => (S.busySlots || []).some(slot => slot.k === k &
 const left = x => Math.max(0, Math.ceil((x.at + LIMIT * DAY - now()) / DAY));
 const clash = (who, give, take) => { const o = other(take); return o !== give && roster()[o] === who };
 const canCover = (who, k) => roster()[k] !== who && !clash(who, k, k);
+const canRequestCover = k => !!me && roster()[k] === me && !shiftEnded(k) && !waiting(k);
 const dayHours = k => isSun(k) ? 5 : 6;
 function ok(a, b, exceptId) {
   const from = roster()[a], to = roster()[b];
@@ -171,7 +170,8 @@ function recipientReason(r) {
 function canAcceptFixed(r) {
   return r.to === me && roster()[r.a] === r.from && roster()[r.b] === me && ok(r.a, r.b, r.id);
 }
-const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便", cancel: "已撤回", expired: "班表已變更，申請失效", timeout: "超過 3 天沒回覆，已取消", open: "徵代班中", taken: "已有人接手" };
+const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便", cancel: "已撤回", expired: "班表已變更，申請失效", timeout: "超過 3 天沒回覆，已取消", open: "找代班中", taken: "已有人接手" };
+const pendingShiftLabel = k => S.covers.some(c => c.state === "open" && c.k === k) ? LABEL.open : "申請中";
 function shiftRecordStatus(record) {
   if (record.state === 'expired' && (shiftEnded(record.a || record.k) || (record.b && shiftEnded(record.b)))) return '班次已結束，申請失效';
   return LABEL[record.state] || record.state;
@@ -184,6 +184,7 @@ function toast(msg, action) {
   const t = $("toast");
   clearTimeout(toastT);
   t.textContent = msg;
+  if (!msg && !action) { t.classList.remove("on", "actionable"); return }
   t.classList.toggle("actionable", !!action);
   if (action) t.append(action);
   t.classList.add("on");
@@ -355,6 +356,7 @@ async function request(action, extra, edit, onFailure, onSuccess) {
     ss.remove("dutyRelogin");
     if (j.need && action !== "state" && action !== "claim") { apply(j); return false }          // 身分被解除或還沒核准：這次動作沒有成功，不能當成功
     if (j.error) {
+      if (["take", "unpost"].includes(action) && j.error.startsWith("找不到這筆")) j.error = "找不到這筆代班申請";
       if (onFailure) onFailure(j.error, j.error === '系統忙線，請再試一次');
       if (edit) return await reconcileQuick(edit, j.error, false);
       if (!S && action === "state") { retryGate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false }
@@ -679,6 +681,12 @@ function appendSwapNote(parent, r) {
   if (r.note) parent.append(el("p", "swap-note", r.note)); // view 只將附言回給換班雙方與澤君
 }
 function act(txt, fn, red) { const b = el("button", "act" + (red ? " red" : ""), txt); b.onclick = e => { e.stopPropagation(); fn() }; return b }
+function ownShiftButtons(k) {
+  if (!canRequestCover(k)) return [];
+  const cover = act("找代班", () => open({ t: "post", k }));
+  cover.classList.add("find-cover");
+  return [act("換班", () => open({ t: "pick", k })), cover];
+}
 function recordShareButton(type, id) {
   if (!validSharedId(id)) return null;
   const key = sharedDestinations[type][1];
@@ -827,11 +835,21 @@ function holidayDates(h) {
 function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   const holiday = holidayOn(ds);
   if (holiday) out.push(row('holiday-detail', [holidayIcon(holiday), main(festivalName(holiday, true), holidayDates(holiday))]));
-  ["am", "pm"].forEach(s => { const k = dkey(ds, s); if (!R[k]) return; const mineK = R[k] === me, w = waiting(k), who = el("div", "who" + (mineK ? " me" : "")); who.append(el("b", null, R[k] + (mineK ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
-    let right = null; if (shiftEnded(k)) right = el("span", "status", "已結束");
-    else if (w) right = el("span", "status wait", S.covers.some(c => c.state === "open" && c.k === k) ? "徵代班中" : "申請中");
-    else if (mineK) right = act("換班", () => open({ t: "pick", k })); else if (mk.some(m => ok(m, k))) right = act("跟他換", () => open({ t: "offer", k, to: R[k] }));
-    out.push(row("shiftrow", [shiftIcon(s), who, S.editor ? act("改人", () => open({ t: "edit1", k })) : null, right])) });
+  for (const s of ["am", "pm"]) {
+    const k = dkey(ds, s);
+    if (!R[k]) continue;
+    const mine = R[k] === me, person = el("div", "shift-person");
+    const who = el("div", "who" + (mine ? " me" : ""));
+    who.append(el("b", null, R[k] + (mine ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
+    person.append(shiftIcon(s), who);
+    const actions = el("div", "shift-actions");
+    if (shiftEnded(k)) actions.append(el("span", "status", "已結束"));
+    else if (waiting(k)) actions.append(el("span", "status wait", pendingShiftLabel(k)));
+    else if (mine) actions.append(...ownShiftButtons(k));
+    else if (mk.some(m => ok(m, k))) actions.append(act("跟他換", () => open({ t: "offer", k, to: R[k] })));
+    if (S.editor) actions.append(act("改人", () => open({ t: "edit1", k })));
+    out.push(row("shiftrow day-shift", [person, actions.children.length ? actions : null]));
+  }
   if (!R[dkey(ds, "am")] && !R[dkey(ds, "pm")]) out.push(el("div", "empty", S.editor
     ? "這天尚未排班。要安排值班，請在班表選「開始修改」。"
     : "這天尚未排班。可查看其他日期，或找排班同事確認。"));
@@ -956,6 +974,10 @@ function renderHolidayCards(holidays, today) {
   refocus?.focus({preventScroll:true});
 }
 
+function revealDayDetail() {
+  $("dayh").scrollIntoView({ block: window.innerWidth < 960 ? "start" : "nearest" });
+  if (window.innerWidth >= 960) $("dayd").querySelector(".find-cover")?.scrollIntoView({ block: "nearest" });
+}
 function calendarDay(ds, holiday, R, today, hasEvent) {
   const ka = dkey(ds, 'am'), kp = dkey(ds, 'pm');
   const ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp;
@@ -967,7 +989,7 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
     c.classList.add('out-month');
     number.replaceChildren(el('small', 'month-prefix', month + '月'), el('span', '', String(day)));
   }
-  c.append(number, el('span', 't' + (w ? ' wait' : ''), mine ? (w ? '申請中' : ma && mp ? '早晚' : ma ? '早班' : '晚班') : ''));
+  c.append(number, el('span', 't' + (w ? ' wait' : ''), mine ? (w ? pendingShiftLabel(ma && waiting(ka) ? ka : kp) : ma && mp ? '早晚' : ma ? '早班' : '晚班') : ''));
   if (holiday) {
     c.classList.add('in-holiday');
     // 補在月曆前後的鄰月日期仍然可點，節名只在日期所屬的月份標一次。
@@ -1001,7 +1023,7 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
     ym = ds.slice(0, 7);
     selDay = selDay === ds ? '' : ds;
     render();
-    if (selDay) $('dayh').scrollIntoView({block:window.innerWidth < 960 ? 'start' : 'nearest'});
+    if (selDay) revealDayDetail();
   };
   return c;
 }
@@ -1120,17 +1142,19 @@ function render() {
   const card = el("div", "next"), lab = el("div", "lab"); lab.append(el("span", null, "你的下一班"));
   if (upcoming) { const p = parts(upcoming), dayDiff = k => (Date.parse(k.slice(0, 10)) - Date.parse(today)) / DAY, whenTxt = n => n === 0 ? "今天" : n === 1 ? "明天" : n + " 天後";
     const showShift = k => {
-      selDay = k.slice(0, 10); ym = selDay.slice(0, 7); render();
-      $("dayh").scrollIntoView({ block: "center", behavior: "smooth" });
+      nextOpen = false; selDay = k.slice(0, 10); ym = selDay.slice(0, 7); render();
+      revealDayDetail();
     };
     lab.append(el("span", "when", whenTxt(dayDiff(upcoming))));
     const big = el("div", "big", (upcoming.slice(0, 4) === ym.slice(0, 4) ? "" : p.y + " 年 ") + p.m + " 月 " + p.d + " 日"); big.append(el("small", null, wk(upcoming)));
     const sh = el("div", "shift"); sh.append(shiftIcon(p.s), el("b", null, sName(p.s)), el("span", null, hours(upcoming)));
-    sh.append(act("查看這班", () => showShift(upcoming)));
     card.append(lab, big, sh);
+    const actions = el("div", "shift-actions");
+    actions.append(act("查看這班", () => showShift(upcoming)), ...ownShiftButtons(upcoming));
+    card.append(actions);
     const rest = mineAll.slice(1);
     if (rest.length) { const tg = el("button", "more" + (nextOpen ? " on" : "")); tg.append(el("span", null, nextOpen ? "收起" : "之後還有 " + rest.length + " 班"), chev()); tg.setAttribute("aria-expanded", nextOpen ? "true" : "false"); tg.onclick = () => { nextOpen = !nextOpen; render() }; card.append(tg);
-      if (nextOpen) { const ul = el("div", "rest"); rest.forEach(k => { const q = parts(k), r = el("button", "rrow"), w = waiting(k); r.append(el("b", null, q.m + "/" + q.d), el("small", null, wk(k)), shiftIcon(q.s), el("span", null, sName(q.s) + " " + hours(k)), el("i", w ? "wait" : "", w ? "申請中" : whenTxt(dayDiff(k))));
+      if (nextOpen) { const ul = el("div", "rest"); rest.forEach(k => { const q = parts(k), r = el("button", "rrow"), w = waiting(k); r.append(el("b", null, q.m + "/" + q.d), el("small", null, wk(k)), shiftIcon(q.s), el("span", null, sName(q.s) + " " + hours(k)), el("i", w ? "wait" : "", w ? pendingShiftLabel(k) : whenTxt(dayDiff(k))));
           r.onclick = () => showShift(k); ul.append(r) }); card.append(ul) } }
   } else { card.append(lab, el("div", "big", "沒有排班")); }
   nx.append(card);
@@ -1293,7 +1317,13 @@ function drawSheet() {
     const g = el("div", "group");
     shiftCandidates(k).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row("", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班，不能選" : ""), isCur || busyDay ? null : chev()], isCur || busyDay ? null : () => send("setShift", { k, name: n, before: cur, rev }, full(k) + " 已改成 " + n))) });
     sb.append(g);
-  } else if (v.t === "pick") { head("想找誰換班", "用你的 " + full(v.k) + "，讓同事挑一班跟你換。");
+  } else if (v.t === "pick") { head("想找誰換班", "你的班：" + full(v.k));
+    if (canRequestCover(v.k)) {
+      const section = el("section", "pick-group"), group = el("div", "group");
+      group.append(row("link", [main("找代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k })));
+      section.append(el("h4", null, "誰都可以"), group);
+      sb.append(section);
+    }
     const candidates = new Map(), group = el("div", "group");
     const others = rosterKeys().filter(k => R[k] !== me);
     if (R[v.k] === me) others.filter(k => ok(v.k, k)).forEach(k => {
@@ -1307,9 +1337,9 @@ function drawSheet() {
       group.append(row("", [main(to, detail), chev()], () => open({ t: "confirm", a: v.k, to })));
     });
     if (!candidates.size) group.append(el("div", "empty", noSwapReason(v.k, others, me)));
-    sb.append(group);
-    if (R[v.k] !== me || shiftEnded(v.k) || waiting(v.k)) return;
-    const cg = el("div", "group"); cg.append(row("link", [main("找人代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k }))); sb.append(cg);
+    const colleagues = el("section", "pick-group pick-colleagues");
+    colleagues.append(el("h4", null, "指定某位同事"), group);
+    sb.append(colleagues);
   } else if (v.t === "offer") { if (!v.to) v.to = R[v.k]; head("拿哪一班跟他換", "想要 " + R[v.k] + " 的 " + full(v.k));
     const g = el("div", "group"), list = R[v.k] === v.to ? myKeys().filter(m => ok(m, v.k)) : []; if (!list.length) g.append(el("div", "empty", noSwapReason(v.k, myKeys(), v.to)));
     list.forEach(m => g.append(shiftRow(m, chev(), () => open({ t: "confirm", a: m, b: v.k, to: v.to })))); sb.append(g);
@@ -1330,8 +1360,8 @@ function drawSheet() {
   } else if (v.t === "swap") {
     drawSwap(sb, v, head);
   } else if (v.t === "post") {
-    if (R[v.k] !== me || shiftEnded(v.k) || waiting(v.k)) { head("無法徵代班", noSwapReason(v.k, [], me)); return }
-    head("找人代班", "有人接手後班表會自動更新，3 天沒人接自動取消");
+    if (!canRequestCover(v.k)) { head("這班暫時不能找代班", noSwapReason(v.k, [], me)); return }
+    head("找代班", "有人接手，班表就會更新。3 天內沒人接，申請會自動取消。");
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
     const b = el("button", "btn", "送出"); b.onclick = () => send("post", { k: v.k }, "已送出"); sb.append(b);
   } else if (v.t === "take") {
@@ -1449,7 +1479,9 @@ function drawSheet() {
       rows.forEach(r => {
         const message = ["setShift", "post", "take", "unpost", "request", "accept", "decline", "withdraw"].includes(r[2])
           ? r[3].replace(/(\d{4}-\d{2}-\d{2})\|(am|pm)\b/g, (_, day, shift) => day + " " + sName(shift)) : r[3];
-        g.append(row("", [main(r[1] + "　" + message, r[0])]));
+        // 後端保存原始紀錄，畫面上的操作名稱跟按鈕一致。
+        const label = ["post", "unpost"].includes(r[2]) ? message.replace(/^(撤回)?徵/, "$1找") : message;
+        g.append(row("", [main(r[1] + "　" + label, r[0])]));
       });
     }
   } else if (v.t === "del") { const un = v.kind === "unbind"; head(un ? "確定解除？" : "確定刪除？", "「" + v.name + "」" + (v.word || "刪掉後就看不到了"));
@@ -2082,7 +2114,7 @@ function drawRosterPreview(sb, v) {
   count();
   sb.append(problems);
   if (preview.ready && preview.total && !preview.changes.length) sb.append(el('p', 'foot', '這份班表與目前排班相同，可以關閉預覽。'));
-  if (preview.changes.length) sb.append(el('p', 'foot', '勾選的班若有進行中的換班或徵代班，匯入後會作廢。還原只會還原班表。'));
+  if (preview.changes.length) sb.append(el('p', 'foot', '勾選的班若有換班或找代班申請，匯入後會取消。還原只會還原班表。'));
   sb.append(commit);
 }
 
@@ -3451,7 +3483,8 @@ function tourSteps(state) {
   add('next', 'roster', '你的下一班', '哪天值班、幾點開始都在這裡。點「查看這班」看當天安排。', '#next .next');
   add('calendar', 'roster', '在月曆找自己的班', '太陽是早班，月亮是晚班。藍色的是你的班。', '#days .dc.me');
   add('day', 'roster', '點日期，看誰值班', '早晚班人名都在這。點「分享值班提醒」就能選日期傳到群組。', '#dayd', true);
-  add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .group .row', true);
+  add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .pick-colleagues .row', true);
+  add('postCover', 'roster', '臨時有事找代班', '在自己的班按「找代班」，有空的同事就能接手。', '#dayd .find-cover', true);
   add('cover', 'roster', '有人在找代班', '有人找代班時，班表上方會列出來。有空就按「我可以」再確認。', '#covers .row', true);
   add('holiday', 'roster', '看看哪幾天放假', '月曆上方的卡片寫了假期日期，點一下，月曆會標出那幾天。', '#holidayFeature .fest-card', true);
   add('months', 'roster', '看上個月或下個月', '左箭頭往前一個月，右箭頭往後。按「本月」回來。', '#mon');
@@ -3518,9 +3551,9 @@ function showTourStep(step, session) {
   try {
     S = preview;
     // 日期明細與換班選人優先用本人未結束的班。尚未排班也能看到操作的位置。
-    if (['next', 'calendar', 'day', 'swap'].includes(step.id)) {
+    if (['next', 'calendar', 'day', 'swap', 'postCover'].includes(step.id)) {
       const future = myKeys().filter(k => !shiftEnded(k));
-      const available = step.id === 'swap' ? future.filter(k => !waiting(k)) : future;
+      const available = ['swap','postCover'].includes(step.id) ? future.filter(canRequestCover) : future;
       keyToShow = available.find(k => k.startsWith(ym + '-')) || available[0];
       if (!keyToShow || (step.id === 'swap' && !rosterKeys().some(k => ok(keyToShow, k)))) {
         const first = moveCalendarDate(todayStr(), 1);
@@ -3541,7 +3574,7 @@ function showTourStep(step, session) {
         if (plainDay) keyToShow = plainDay;
       }
       if (step.id !== 'next') ym = keyToShow.slice(0, 7);
-      if (step.id === 'day' || step.id === 'swap') selDay = keyToShow.slice(0, 10);
+      if (['day','swap','postCover'].includes(step.id)) selDay = keyToShow.slice(0, 10);
     }
     if (step.id === 'cover') {
       const entry = preview.covers.find(c => c.state === 'open' && c.from !== me &&

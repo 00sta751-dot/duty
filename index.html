@@ -72,6 +72,9 @@ button.row:active{background:var(--fill)}
 .status.expired{max-width:8em;text-align:right;white-space:normal}
 .act{flex:none;height:32px;padding:0 14px;border-radius:16px;background:var(--accent-soft);color:var(--accent);font-size:15px;font-weight:600;transition:transform .1s ease-out,opacity .1s}
 .act.red{background:rgba(255,59,48,.12);color:var(--red)}
+.shift-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%}
+.shift-actions .act{white-space:nowrap}
+.next .shift-actions .act:not(:first-child){background:transparent;font-weight:500}
 .act:active{transform:scale(.96);opacity:.8}
 .empty{padding:22px 16px;text-align:center;font-size:15px;color:var(--label2)}
 .btn{display:block;width:100%;height:52px;border-radius:26px;background:var(--accent);color:var(--on-accent);font-size:17px;font-weight:600;text-align:center;line-height:52px;text-decoration:none;transition:transform .1s ease-out,opacity .1s}
@@ -90,7 +93,7 @@ button.row:active{background:var(--fill)}
 .next .shift{display:flex;align-items:center;gap:8px;font-size:17px}
 .next .shift span{color:var(--label2)}
 
-/* 換班邀請、徵代班 */
+/* 換班邀請、找代班 */
 .card{background:var(--card);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:14px}
 .pair{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
 .pair div{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -281,6 +284,8 @@ body.editing .dc:active{background:var(--fill2)}
 .x{flex:none;width:32px;height:32px;border-radius:16px;background:var(--fill);color:var(--label2);display:flex;align-items:center;justify-content:center}
 .sbody{flex:none;max-height:calc(86vh - 110px);max-height:calc(86dvh - 110px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:4px 16px 20px;display:flex;flex-direction:column;gap:16px}
 .sbody>*{flex-shrink:0}
+.pick-group{display:grid;gap:6px}
+.pick-group h4{margin:0 4px;color:var(--label2);font-size:.9375rem;line-height:1.4;font-weight:600}
 .field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--label2);padding:0 4px}
 .field input,.field textarea{font:inherit;font-size:17px;color:var(--label);background:var(--card);border:0;border-radius:14px;padding:14px 16px;width:calc(100% + 8px);margin:0 -4px;resize:vertical;caret-color:var(--accent)}
 .field input::placeholder,.field textarea::placeholder{color:var(--label3)}
@@ -296,6 +301,7 @@ body.editing .dc:active{background:var(--fill2)}
 .toast{width:max-content;max-width:calc(100vw - 32px);text-align:center;}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);transform:translate(-50%,16px);background:rgba(40,40,42,.94);color:#fff;padding:12px 20px;border-radius:22px;font-size:15px;font-weight:500;opacity:0;pointer-events:none;transition:opacity .25s ease,transform .35s var(--ease);z-index:60;max-width:86vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
+.toast:empty{visibility:hidden}
 .share-action{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;min-height:44px;max-width:100%;min-width:0;padding:4px;color:color-mix(in srgb,var(--accent) 78%,var(--label));font-size:15px;font-weight:600}
 .share-action span{min-width:0;overflow-wrap:anywhere}
 .share-action:active,.notice-open:active{opacity:.65}
@@ -628,15 +634,10 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 .dc.evd:not(.today) .n{color:#a32725!important;background:#ffe8e7!important}
 .dc.today .n,.dc.evd.today .n{background:#bd322f!important;color:white!important}
 .dc.evd.today .n{box-shadow:0 0 0 1px white,0 0 0 2px #bd322f!important}
-/* 當日明細可出現在手機和窄側欄。兩個動作放到下一列，時間可一口氣讀完。 */
-#dayd,.sbody>.group:has(>.shiftrow){container-type:inline-size}
-@container (max-width:340px){
-  .shiftrow:has(.act~.act){display:grid;grid-template-columns:22px minmax(0,1fr) auto auto;gap:6px 8px}
-  .shiftrow:has(.act~.act) .who{grid-column:2/-1}
-  .shiftrow:has(.act~.act) .act{grid-row:2}
-  .shiftrow:has(.act~.act) .act:first-of-type{grid-column:3}
-  .shiftrow:has(.act~.act) .act:last-of-type{grid-column:4}
-}
+/* 先保留姓名和整段時間的寬度。按鈕放不下時，整組換到下一行。 */
+.day-shift{flex-wrap:wrap;row-gap:6px}
+.day-shift .shift-person{display:flex;align-items:center;gap:10px;flex:1 1 max-content;min-width:0;max-width:100%}
+.day-shift .shift-actions{margin-inline-start:auto;justify-content:flex-end}
 @media (min-width:960px){
   /* 月曆、右欄共用第二列；欄內自行排版，隱藏區塊不會在另一欄留洞。 */
   #p-roster{row-gap:0}
@@ -1295,7 +1296,7 @@ body:not(.editing) .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=51"></script>
-<script src="parse.js?v=51"></script>
-<script src="app.js?v=51"></script>
+<script src="config.js?v=52"></script>
+<script src="parse.js?v=52"></script>
+<script src="app.js?v=52"></script>
 </body></html>
