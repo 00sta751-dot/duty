@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 41;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 42;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -533,15 +533,11 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   if (!out.length) out.push(el("div", "empty", "尚未排班"));
   if (!document.body.classList.contains('stale')) {
     // 澤君 1130「不會先跳出我已經按的那一天」「很不人性化」：常用的「分享這天」一鍵完成；要多天才開選日期，且預先選好這一天。
-    const one = row('link', [icon('share', 's'), main('分享這天值班'), chev()], () => {
-      if (!S || document.body.classList.contains('stale')) return;
-      shareRecord('day', dayShareRecord(ds));
-    });
-    const many = row('link', [icon('cal', 's'), main('一次分享好幾天', '例如五六日'), chev()], () => {
+    // 澤君 1130 16:04「不就合併再一起就好」：只有一個入口，進去已選好這天，直接分享或再加選。
+    out.push(row('link', [icon('share', 's'), main('分享值班提醒'), chev()], () => {
       if (!S || document.body.classList.contains('stale')) return;
       open({ t: 'shareDays', base: ds, days: [ds], month: ds.slice(0, 7) });
-    });
-    out.push(one, many);
+    }));
   }
   return out }
 function setTab(t, refreshContent = false) {
@@ -1030,7 +1026,7 @@ function drawShareDates(sb, v, head) {
   summary.setAttribute('aria-live', 'polite');
   summary.append(el('b', '', '已選 ' + v.days.length + ' 天'));
   if (v.days.length) summary.append(el('span', '', v.days.map(shareDate).join('、')));
-  const send = communityButton(v.days.length ? '分享 ' + v.days.length + ' 天值班' : '請先選日期', () => {
+  const send = communityButton(v.days.length === 1 ? '分享這天值班' : v.days.length ? '分享 ' + v.days.length + ' 天值班' : '請先選日期', () => {
     if (!v.days.length || !S || document.body.classList.contains('stale')) return;
     return shareRecord('day', dayShareRecord(v.days.join('_')));
   });
