@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 34;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 35;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
 const ss = { get(k) { try { return sessionStorage.getItem(k) } catch (e) { return ssMem[k] || null } }, set(k, v) { ssMem[k] = String(v); try { sessionStorage.setItem(k, v) } catch (e) { } }, remove(k) { delete ssMem[k]; try { sessionStorage.removeItem(k) } catch (e) { } } };
@@ -99,6 +99,7 @@ let S = null, me = "", ym = "", view = null, busy = false, skew = 0;
 let confirmedState = null, requestTail = Promise.resolve(), requestCount = 0;
 let waitingForApproval = false;
 const pendingQuick = new Set(), quickIssues = new Map();
+let rosterRetry = null;
 const $ = id => document.getElementById(id);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; if (t === "button") e.type = "button"; return e };
 const key = (d, s) => ym + "-" + String(d).padStart(2, "0") + "|" + s;
@@ -212,7 +213,7 @@ async function request(action, extra, edit, onFailure, onSuccess) {
     delete j.createdId;
     if (action === "state") document.body.classList.remove("stale");
     apply(j);
-    if (onSuccess) onSuccess(createdId);
+    if (onSuccess) onSuccess(createdId, j);
     return true;
   } catch (e) {
     const timedOut = e && e.name === "AbortError";
@@ -263,16 +264,17 @@ function retryGate(title, detail, label = '重新讀取') {
 
 /* 存在手機裡的那一份只留班表、公告、活動、換班狀態：願望、成員名單、紀錄、通行證一律不存，換人用同一支手機也看不到上一位的 */
 function publicCache(j) { return { me: j.me, roster: j.roster, reqs: (j.reqs || []).map(({ note, ...record }) => record), covers: j.covers || [], notes: j.notes || [], events: j.events || [], now: j.now, admin: false, editor: false, myWishes: [] } }
-function wipePrivate() { ["wishList", "myWish", "pend", "adminPend", "adminLog", "sb", "communityList", "communityPast", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["wishList", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityCreate"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function apply(j, cached = false) {
   waitingForApproval = j.need === 'wait';
   const identityChanged = j.need || (me && j.me !== me);
   const adminSheet = view && ['members', 'fixname', 'role', 'log', 'addEvent', 'addNote', 'del'].includes(view.t);
   const lostAccess = view && S && ((S.admin && !j.admin && adminSheet) ||
     (S.wishes && !j.wishes && view.t === 'reply') ||
-    (S.editor && !j.editor && ['editday', 'edit1'].includes(view.t)) ||
+    (S.editor && !j.editor && ['editday', 'edit1', 'rosterImport', 'rosterUndo'].includes(view.t)) ||
     (view.t === 'orderEdit' && view.proxy && !(j.orders || []).some(x => x.id === view.id && x.manage)));
   if (identityChanged) { confirmedState = null; pendingQuick.clear(); quickIssues.clear() }
+  if (identityChanged || !j.editor) rosterRetry = null;
   if (identityChanged || lostAccess) {
     S = null; close(); wipePrivate();
     $("st").textContent = $("ss").textContent = "";
@@ -350,7 +352,7 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   return out }
 function setTab(t) { tab = t; try { sessionStorage.setItem("dutyTab", t) } catch (e) { } window.scrollTo(0, 0); render() }
 function renderTabs() {
-  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["community", "投票點餐", "poll"], ["wish", "許願池", "wish"]]; if (S.admin) defs.push(["admin", "管理", "admin"]);
+  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["community", "投票點餐", "poll"], ["wish", "許願池", "wish"]]; if (S.admin || canImportRoster()) defs.push(["admin", "管理", "admin"]);
   if (!defs.some(d => d[0] === tab)) tab = "roster";
   const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length, admin: (S.pending || []).length };
   badge.community = (S.polls || []).filter(x => !x.closed && !x.voted).length + (S.orders || []).filter(x => !x.closed && !x.ordered).length;
@@ -508,6 +510,8 @@ function render() {
     if (!ws.length) wl.append(el("div", "empty", "還沒有人許願")) }
 
   // 管理
+  renderRosterMenu();
+  $("adminLogSec").hidden = !S.admin;
   const lg = $("adminLog"); lg.replaceChildren();
   if (S.admin) { const bound = (S.members || []).filter(m => m.status === "已核准" || m.status === "管理員").length;
     lg.append(row("", [icon("admin"), main("成員名單", "已綁定 " + bound + "／" + (S.names || []).length + " 人"), chev()], () => open({ t: "members" })), row("", [icon("board"), main("操作紀錄", "誰在什麼時候做了什麼"), chev()], () => open({ t: "log" }))) }
@@ -527,7 +531,10 @@ function drawSheet() {
   if (v.composing && v.t === 'order' && S.orders.some(order => order.id === v.id && !order.closed)) return;
   sb.replaceChildren();
   sheet.classList.toggle("community-sheet", communityViews.includes(v.t));
+  const rosterSheet = v.t === 'rosterImport' || v.t === 'rosterUndo';
+  sheet.classList.toggle("roster-sheet", rosterSheet);
   sb.classList.toggle("dock-body", ['addPoll', 'addOrder', 'order'].includes(v.t));
+  if (rosterSheet) { drawRosterSheet(sb, v, head); return }
   if (!window.__dockGuard && sb.addEventListener) { window.__dockGuard = 1; sb.addEventListener("scroll", () => { if (sb.classList.contains("dock-body") && sb.scrollTop) sb.scrollTop = 0 }) }   // 舊版瀏覽器不支援 clip 時的保險：外層不准被捲，只能捲裡面的清單
   if (communityViews.includes(v.t)) {
     drawCommunity(sb, v, head);
@@ -665,6 +672,286 @@ function drawSheet() {
     const b = el("button", "btn red", un ? "解除綁定" : "刪除"); b.onclick = () => send(v.kind, un ? { sub: v.sub } : { id: v.id }, un ? "已解除" : "已刪除"); sb.append(b);
   }
   sb.scrollTop = 0;
+}
+
+function canImportRoster() {
+  // 舊後端沒有匯入或復原，部署換版期間先維持原有入口。
+  return !!(S && S.editor && Array.isArray(S.rosterNames));
+}
+
+function renderRosterMenu() {
+  const section = $('rosterImportSec'), list = $('rosterImportMenu');
+  section.hidden = !canImportRoster();
+  list.replaceChildren();
+  if (section.hidden) return;
+  if (rosterRetry) {
+    const pending = rosterRetry, action = pending.t === 'rosterUndo' ? '還原' : '匯入';
+    const resume = row('link', [main('查看上次' + action + '結果'), chev()], () => open(pending));
+    resume.id = 'rosterRetryOpen';
+    list.append(resume);
+    return;
+  }
+  const entry = row('link', [icon('cal'), main('選擇班表', '先看哪些班會改，再確認匯入'), chev()],
+    () => open({ t: 'rosterImport' }));
+  entry.id = 'rosterImportOpen';
+  list.append(entry);
+  if (S.lastImport) {
+    const last = S.lastImport;
+    const title = '還原上次匯入（' + Number(last.month.slice(5)) + ' 月，改了 ' + last.count + ' 班）';
+    const undo = row('', [main(title), chev()], () => open({ t: 'rosterUndo', last }));
+    undo.id = 'rosterUndoOpen';
+    list.append(undo);
+  }
+}
+
+function rosterDate(k) {
+  const p = parts(k);
+  return p.m + '/' + p.d + '（' + WD[dateOf(k).getDay()] + '）' + sName(p.s);
+}
+
+function rosterSelect(label, id, options, value, change) {
+  const select = el('select', 'community-select');
+  select.id = id;
+  for (const [val, title] of options) {
+    const option = el('option', '', title);
+    option.value = val;
+    select.append(option);
+  }
+  select.value = value;
+  select.onchange = () => change(select.value);
+  return field(label, select);
+}
+
+function rosterNotes(parent, title, lines) {
+  if (!lines.length) return;
+  const section = el('section', 'sec'), list = el('ul', 'roster-notes');
+  section.append(el('h4', '', title), list);
+  for (const line of lines) list.append(el('li', '', line));
+  parent.append(section);
+}
+
+function rosterRedraw(v) {
+  if (view !== v) return;
+  const sb = $('sb'), pos = sb.scrollTop, id = document.activeElement && document.activeElement.id;
+  drawSheet();
+  const active = id && $(id);
+  if (active && sb.contains(active)) active.focus({ preventScroll: true });
+  sb.scrollTop = pos;
+}
+
+function rosterMonth(v, month) {
+  v.month = month;
+  v.parsed = RosterImport.parse(v.rows, month);
+  v.aliases = Object.create(null);
+  v.winners = Object.create(null);
+  v.picks = new Map();
+}
+
+async function readRosterSource(v, file, sheetName) {
+  const attempt = Symbol();
+  v.reading = attempt;
+  v.error = '';
+  v.rows = null;
+  if (file) { v.workbook = null; v.filename = file.name; v.sheetName = '' }
+  drawSheet();
+  try {
+    let rows;
+    if (v.paste) rows = RosterImport.pasteRows(v.text || '');
+    else {
+      if (file) {
+        if (!/\.xlsx$/i.test(file.name)) throw Error('請選 .xlsx 格式的 Excel 班表，或改用貼上。');
+        const book = await RosterImport.readWorkbook(file);
+        if (view !== v || v.reading !== attempt) return;
+        v.workbook = book;
+      }
+      v.sheetName = sheetName || v.workbook.sheets[0];
+      rows = await v.workbook.readSheet(v.sheetName);
+    }
+    if (view !== v || v.reading !== attempt) return;
+    const detected = RosterImport.detectMonth(rows, v.sheetName || '', new Date(now()));
+    v.rows = rows;
+    v.fallback = detected.fallback;
+    v.base = confirmedState;
+    rosterMonth(v, detected.month);
+  } catch (err) {
+    if (view !== v || v.reading !== attempt) return;
+    v.rows = null;
+    v.error = err.message || '讀不到這份班表，請改用貼上。';
+  }
+  v.reading = null;
+  if (view === v) { drawSheet(); $('sb').scrollTop = 0 }
+}
+
+function drawRosterSheet(sb, v, head) {
+  if (!canImportRoster()) { head('匯入秘書班表', '目前沒有匯入權限。'); return }
+  const undo = v.t === 'rosterUndo', action = undo ? '還原' : '匯入';
+  if (v.result) {
+    const result = v.result;
+    if (rosterRetry === v) rosterRetry = null;
+    head('已' + action + ' ' + Number(result.month.slice(5)) + ' 月班表', '這次' + action + '了 ' + result.count + ' 班。');
+    rosterNotes(sb, '保留現況的班次', (result.skipped || []).map(rosterDate));
+    sb.append(communityButton('完成', close));
+    return;
+  }
+  if (v.attempt) {
+    head(v.sending ? '正在' + action + '班表' : '確認' + action + '結果', v.sending ? '正在儲存，請稍候。' : '上次送出後還沒收到結果，可以用同一筆資料再確認。');
+    if (!v.sending) sb.append(communityButton('再試一次', () => submitRoster(v, v.attempt)));
+    return;
+  }
+  if (undo) {
+    head('還原上次匯入', Number(v.last.month.slice(5)) + ' 月這次改了 ' + v.last.count + ' 班。');
+    sb.append(el('p', '', '還原後會列出保留的班次。匯入後有人改過的班，會維持現在的安排。'));
+    if (v.error) sb.append(el('p', 'foot', v.error));
+    if (S.lastImport && v.last.id === S.lastImport.id) {
+      sb.append(communityButton('確定還原', () => submitRoster(v, { id: v.last.id, op: opId() })));
+    } else sb.append(el('p', 'foot', '上次匯入已變更，請回管理頁查看。'));
+    return;
+  }
+  head(v.rows ? '預覽匯入班表' : '匯入秘書班表', v.rows ? (v.paste ? '貼上的班表' : v.filename) : '選擇秘書做好的 Excel 班表，下一步會列出差異。');
+  if (v.error) {
+    const message = el('p', '', v.error);
+    message.setAttribute('role', 'alert');
+    sb.append(message);
+  }
+  if (!v.rows) {
+    if (v.paste) {
+      const area = input('area', '從 Excel 複製含日期和姓名的儲存格，貼在這裡');
+      area.id = 'rosterPaste'; area.rows = 6; area.value = v.text || '';
+      const read = communityButton('預覽貼上的班表', () => readRosterSource(v));
+      read.id = 'rosterPasteRead'; read.disabled = !area.value.trim();
+      area.oninput = () => { v.text = area.value; read.disabled = !v.text.trim() };
+      sb.append(field('班表內容', area), read);
+    } else {
+      const file = input('file');
+      file.id = 'rosterFile'; file.accept = '.xlsx';
+      file.onchange = () => { if (file.files[0]) readRosterSource(v, file.files[0]) };
+      sb.append(field('Excel 檔案（.xlsx）', file));
+    }
+  }
+  if (v.workbook && v.workbook.sheets.length > 1) {
+    sb.append(rosterSelect('工作表', 'rosterTab', v.workbook.sheets.map(n => [n, n]), v.sheetName, n => readRosterSource(v, null, n)));
+  }
+  if (v.rows) {
+    const month = input('month'); month.id = 'rosterMonth'; month.value = v.month;
+    month.onchange = () => { v.error = ''; v.fallback = false; rosterMonth(v, month.value); rosterRedraw(v) };
+    sb.append(field('匯入月份', month));
+    if (v.fallback) sb.append(el('p', 'foot', '看不出班表月份，先帶入下個月，請確認。'));
+    drawRosterPreview(sb, v);
+  } else if (v.reading) sb.append(el('p', 'foot', '正在讀取班表…'));
+  if (v.rows || !v.paste) {
+    const toggle = textLink(v.paste ? '修改貼上的班表' : '改用貼上', () => open({ t: 'rosterImport', paste: true, text: v.text || '' }));
+    toggle.id = 'rosterPasteToggle';
+    sb.append(toggle);
+  }
+  if (v.paste || v.rows) sb.append(textLink('重新選擇 Excel 檔案', () => open({ t: 'rosterImport' })));
+}
+
+function drawRosterPreview(sb, v) {
+  const base = v.base;
+  const preview = RosterImport.preview(v.parsed, { roster: base.roster, known: base.rosterNames,
+    protectedKeys: Object.keys(base.rosterHistory || {}), aliases: v.aliases, winners: v.winners });
+  const summary = el('h4');
+  summary.id = 'rosterSummary'; summary.setAttribute('aria-live', 'polite'); summary.hidden = !preview.total; sb.append(summary);
+  rosterNotes(sb, '請檢查班表格式', v.parsed.errors);
+  if (preview.unknown.length) {
+    const names = el('section', 'sec');
+    names.id = 'rosterNames'; names.append(el('h4', '', '確認名單外的名字'));
+    preview.unknown.forEach(({ name, suggestions }, i) => {
+      if (!suggestions.length) { names.append(el('p', 'foot', name + '：新同事，照 Excel 的名字')); return }
+      const options = [['', '請選擇'], ...suggestions.map(n => [n, '當成' + n]), [name, '新同事，照 Excel 的名字']];
+      names.append(rosterSelect(name, 'rosterName' + i, options, v.aliases[name] || '', n => { v.aliases[name] = n; rosterRedraw(v) }));
+    });
+    sb.append(names);
+  }
+  if (preview.duplicates.length) {
+    const conflicts = el('section', 'sec');
+    conflicts.id = 'rosterConflicts'; conflicts.append(el('h4', '', '同一班有多個人，請選值班的人'));
+    preview.duplicates.forEach(({ key, names }, i) => {
+      const options = [['', '請選擇'], ...names.map(n => [n, n])];
+      conflicts.append(rosterSelect(rosterDate(key) + '　' + names.join('、'), 'rosterWinner' + i, options, v.winners[key] || '', n => { v.winners[key] = n; rosterRedraw(v) }));
+    });
+    sb.append(conflicts);
+  }
+  rosterNotes(sb, '提醒', v.parsed.warnings);
+  const selected = new Map(), list = el('div', 'group'), problems = el('div');
+  list.id = 'rosterChanges';
+  const commit = communityButton('確定匯入', () => submitRoster(v, { month: v.month, op: opId(), changes: Array.from(selected.values()) }));
+  commit.id = 'rosterCommit';
+  function count() {
+    const n = selected.size, invalid = new Set();
+    const unresolved = preview.duplicates.filter(d => !d.resolved).length;
+    summary.textContent = '這個月 ' + preview.total + ' 班，會改 ' + n + ' 班、不變 ' + (preview.total - n - unresolved) + ' 班' +
+      (unresolved ? '，另有 ' + unresolved + ' 班待選人' : '');
+    for (const { k, name } of selected.values()) {
+      const opposite = other(k);
+      if (!name || Array.from(name).length > 20) invalid.add(rosterDate(k) + ' 的姓名須為 1 到 20 個字，請修正班表或取消勾選。');
+      if (/^[=']|[\u0000-\u001f\u007f]/.test(name)) {
+        invalid.add(rosterDate(k) + ' 的姓名含有無法匯入的字元，請移除開頭的等號、單引號或姓名中的控制字元。');
+      }
+      if (name === (selected.has(opposite) ? selected.get(opposite).name : base.roster[opposite])) {
+        invalid.add(k.slice(5, 10).replace('-', '/') + ' 的早晚班都是' + name + '，請調整勾選或修正班表。');
+      }
+    }
+    problems.replaceChildren();
+    rosterNotes(problems, '請確認勾選的班次', Array.from(invalid));
+    commit.disabled = !preview.ready || !n || !!invalid.size;
+  }
+  if (preview.changes.length) {
+    const section = el('section', 'sec');
+    section.append(el('h4', '', '有 ' + preview.changes.length + ' 班和系統不同'));
+    if (preview.changes.some(c => c.protected)) section.append(el('p', 'foot', '系統裡換過的班先保留。要照 Excel 排，請勾選該班。'));
+    for (const c of preview.changes) {
+      const rev = (base.rosterRev || {})[c.key] || 0, change = { k: c.key, name: c.after, before: c.before || '', rev };
+      const signature = JSON.stringify(change);
+      const label = el('label', 'roster-choice'), check = input('checkbox');
+      label.setAttribute('data-key', c.key);
+      check.checked = v.picks.has(signature) ? v.picks.get(signature) : !c.protected;
+      if (check.checked) selected.set(c.key, change);
+      check.onchange = () => {
+        v.picks.set(signature, check.checked);
+        if (check.checked) selected.set(c.key, change); else selected.delete(c.key);
+        count();
+      };
+      const description = main(rosterDate(c.key), (c.before || '沒排人') + ' → ' + c.after);
+      if (c.protected) description.append(el('small', '', '系統裡換過班'));
+      label.append(check, description); list.append(label);
+    }
+    section.append(list); sb.append(section);
+  }
+  count();
+  sb.append(problems);
+  if (preview.changes.length) sb.append(el('p', 'foot', '勾選的班若有進行中的換班或徵代班，匯入後會作廢。還原只會還原班表。'));
+  sb.append(commit);
+}
+
+async function submitRoster(v, payload) {
+  if (view !== v || v.sending || !canImportRoster()) return;
+  const undo = v.t === 'rosterUndo', action = undo ? 'undoImportRoster' : 'importRoster';
+  v.attempt = payload; v.sending = true; v.error = ''; rosterRetry = v;
+  drawSheet();
+  let uncertain = false, result;
+  const failure = (reason, unknown) => { v.error = reason; uncertain = unknown };
+  const success = (_, state) => { result = state.importResult };
+  // 只投影使用者已勾選的班。還原要等伺服器逐班核對後才知道能還原幾班。
+  const edit = undo ? null : { action, key: 'roster/' + payload.op, extra: payload };
+  if (edit) { pendingQuick.add(edit); projectQuick() }
+  render();
+  const ok = await api(action, payload, edit, failure, success);
+  v.sending = false;
+  if (!canImportRoster() || rosterRetry !== v) return;
+  if (ok && result) {
+    v.result = result;
+    if (view === v) rosterRetry = null;
+    // 結果面板已經寫出班數；面板被關掉時才用提示，避免提示壓在面板標題上。
+    if (view !== v) toast((undo ? '已還原 ' : '已匯入 ') + result.count + ' 班');
+  } else if (!uncertain && !ok) {
+    // 後端已明確拒絕；用回讀的班表重算，讓排班人員看過最新差異再勾選。
+    v.attempt = null; rosterRetry = null;
+    if (!undo) { v.base = confirmedState; v.picks.clear() }
+  }
+  if (edit) quickIssues.delete(edit.key);
+  render();
+  if (view === v) { drawSheet(); $('sb').scrollTop = 0 }
 }
 
 async function submitSwap(v, button, note) {
@@ -1038,6 +1325,12 @@ function projectQuick() {
   if (!S || !pendingQuick.size) return;
   S = Object.assign({}, S);
   for (const { list, action, extra } of pendingQuick) {
+    if (action === 'importRoster') {
+      if (!S.editor) continue;
+      S.roster = Object.assign({}, S.roster);
+      for (const change of extra.changes) S.roster[change.k] = change.name;
+      continue;
+    }
     const rows = S[list] || [], index = rows.findIndex(x => x.id === extra.id);
     if (index < 0) continue;
     const row = rows[index], proxy = action === 'proxyOrder';
@@ -1218,7 +1511,7 @@ function drawCommunity(sb, v, head) {
   communityManagement(sb, x, false);
 }
 
-const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1, rosterImport: 1, rosterUndo: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
 const retryableWrites = new Set(["addNote", "addEvent", "addWish", "post", "take", "accept", "decline"]);
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) {
