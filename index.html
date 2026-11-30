@@ -1054,8 +1054,8 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
   letter-spacing:-.045em;overflow-wrap:anywhere;
 }
 .fest-time{display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;margin-top:7px;font-size:12px;line-height:1.3}
-.fest-dates{white-space:nowrap}
 .fest-dates{font-weight:590}
+.fest-dates>span{display:inline-block;white-space:nowrap}
 .fest-count{display:inline-flex;align-items:center;gap:8px;max-width:100%}
 .fest-count::before{content:"";width:1px;height:10px;background:var(--festival-tone)}
 .fest-art { position: absolute; display: flex; align-items: center; overflow: hidden; pointer-events: none; }
@@ -1077,67 +1077,74 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 .fest-art-plate .fest-fine { stroke-width: .95; }
 .fest-art-plate .fest-symbol{stroke:var(--festival-ink);fill:var(--festival-print);fill-opacity:.46}
 @container holiday-cards (max-width:550px){
-  .fest-gallery{gap:5px}
-  .fest-gallery:not([data-count="1"]) .fest-card{--plate-start:max(44%,91px);--copy-inset:12px;min-height:92px}
-  .fest-gallery:not([data-count="1"]) .fest-art-plate{opacity:.88;align-items:flex-start}
-  .fest-gallery:not([data-count="1"]) .fest-art-plate svg{width:128%;height:77%}
-  .fest-gallery:not([data-count="1"]) .fest-time{
-    flex-direction:column;align-items:flex-start;gap:1px;margin-top:3px;font-size:11px;
+  .fest-gallery{gap:6px}
+  .fest-gallery:not([data-count="1"]){grid-template-columns:none;grid-auto-columns:84%}
+  .fest-card,.fest-gallery[data-count="1"] .fest-card{
+    --plate-start:67%;--copy-inset:13px;min-height:88px;
   }
-  .fest-gallery:not([data-count="1"]) .fest-count::before{display:none}
-  .fest-gallery:not([data-count="1"]):not([data-count="2"]){grid-auto-columns:83%}
-  .fest-gallery[data-count="1"] .fest-card{--plate-start:51%;--copy-inset:13px;min-height:83px}
-}
-@container holiday-cards (max-width:336px){
-  .fest-gallery[data-count="2"]{grid-template-columns:none;grid-auto-columns:84%}
-  .fest-gallery[data-count="1"] .fest-time{flex-direction:column;align-items:flex-start;gap:1px}
-  .fest-gallery[data-count="1"] .fest-count::before{display:none}
+  .fest-copy{margin-block:11px}
+  .fest-time{display:block;margin-top:4px}
+  .fest-count{display:flex;margin-top:2px}
+  .fest-count::before{display:none}
+  .fest-gallery:not([data-count="1"]) .fest-art-plate svg{width:130%;height:95%}
 }
 
-/* D 的整段線稿由週列定位；繪圖不攔點擊，數字和兩班永遠在上層。 */
+/* 同一週只畫一條底帶和一幅線稿。端點文字留在可點選的日期格內。 */
 .days{
   position:relative;isolation:isolate;
-  --fest-ink-size:11px;--fest-line:14px;--fest-label-y:30px;--fest-pad-x:0px;--fest-border:0px;
-  --fest-inset:3px;--fest-dash:4px;--fest-gap:2px;
+  --fest-top:4px;--fest-height:24px;--fest-art-height:42px;
+  --fest-ink-size:10px;--fest-line:1.35;
 }
 .fest-range{
   position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;user-select:none;
   color:var(--festival-ink);container:festival-range / inline-size;
 }
-.fest-range.is-highlighted::after{content:"";position:absolute;inset:1px;border:2px solid var(--festival-ink);border-radius:8px}
-.fest-art-print{inset:1px 0;justify-content:center;color:color-mix(in srgb,var(--festival-print) 81%,white)}
-.fest-art-print svg{width:clamp(160px,100%,540px);height:140%;stroke-width:1.6}
-.fest-art-print :is(.fest-deep,.fest-accent,.fest-petal){fill:white}
+.fest-range::before{
+  content:"";position:absolute;top:var(--fest-top);inset-inline:1px;height:var(--fest-height);
+  border-radius:999px;background:var(--festival-tint);
+  border-top:2px solid var(--festival-tone);
+}
+.fest-range.is-highlighted::after{content:"";position:absolute;z-index:2;inset:1px;border:2px solid var(--festival-ink);border-radius:8px}
+.fest-art-print{
+  inset:1px 1px auto;height:var(--fest-art-height);justify-content:center;
+  color:var(--festival-tone);opacity:.47;
+}
+.fest-art-print svg{width:clamp(100px,100%,440px);height:130%;stroke-width:1.65}
+.fest-art-print :is(.fest-deep,.fest-accent,.fest-petal,.fest-haze){fill:none}
 .fest-art-print :is(.fest-fine,.fest-etch){stroke-width:1.3}
-.fest-art-print .fest-haze{fill:none}
 @container festival-range (max-width:99px){
-  .fest-art-print svg{width:163px;height:112%}
+  .fest-art-print svg{width:90px;height:105%}
 }
-.fest-middle{
-  position:absolute;top:var(--fest-label-y);inset-inline:var(--fest-inset);
-  display:flex;align-items:flex-start;gap:var(--fest-gap);
-  color:color-mix(in srgb,var(--festival-ink) 68%,#141819);
+.fest-day-head,.fest-markers{position:relative;z-index:2;color:var(--festival-ink)}
+.fest-day-head{display:flex;align-items:center;justify-content:center;max-width:100%;gap:1px}
+.fest-badge{
+  flex:none;display:grid;place-items:center;width:16px;height:16px;
+  background:var(--festival-paper);color:var(--festival-ink);border-radius:50%;
+  box-shadow:inset 0 0 0 1px var(--festival-tone);
+  font-size:10px;font-weight:650;line-height:1;
 }
-.fest-middle::before{
-  content:"";flex:0 0 var(--fest-dash);margin-top:calc(var(--fest-line) / 2);
-  height:1.5px;background:currentColor;
+.fest-markers{
+  flex:none;width:100%;min-height:calc(1em * var(--fest-line));
+  padding-inline:1px;text-align:center;color:color-mix(in srgb,var(--festival-ink) 82%,#141819);
+  font-size:var(--fest-ink-size);font-weight:620;line-height:var(--fest-line);
 }
-.fest-middle>.fest-name,.dc.holiday-week::after{
-  font-size:var(--fest-ink-size);font-weight:620;line-height:var(--fest-line);overflow-wrap:anywhere;
-}
-.fest-middle>.fest-name{max-width:100%;min-width:0;background:white;border-radius:2px}
-.dc.holiday-week{overflow:hidden}
-.dc.holiday-week::after{
-  /* 用與可見節名相同的排字為該週留高；最長 24 字的自訂假期也能完整換行。 */
-  content:attr(data-fest-caption);order:1;flex:none;align-self:flex-start;visibility:hidden;
-  width:calc((100% + 2 * var(--fest-pad-x) + var(--fest-border)) * var(--fest-span,1) - 2 * var(--fest-inset) - var(--fest-dash) - var(--fest-gap));
-  min-height:var(--fest-line);
-}
-.dc.holiday-week>.nms{order:2;margin-top:auto}
+.fest-marker{display:block;overflow-wrap:anywhere}
+.fest-suffix{display:inline-block}
+.dc.holiday-week>.nms{margin-top:auto}
 .dc .n,.dc .nms{position:relative;z-index:2}
-.dc:not(.today):not(.evd) .n{color:#343b44!important}
+.dc:not(.in-holiday):not(.today):not(.evd) .n{color:#343b44!important}
 .dc.out-month .n{width:auto;max-width:100%;gap:1px}
-.dc.out-month:not(.today):not(.evd) .n{color:#464f58!important}
+.days .dc.in-holiday .n{
+  color:var(--festival-ink)!important;background:var(--festival-tint)!important;
+  font-weight:700;box-shadow:none!important;
+}
+.days .dc.in-holiday.today .n{
+  background:var(--festival-paper)!important;box-shadow:0 0 0 1.5px #bd322f!important;
+}
+.dc.in-holiday.evd .n::after{
+  content:"";position:absolute;left:50%;top:100%;margin:-1px 0 0 -2px;width:4px;height:4px;
+  background:#bd322f;border-radius:50%;box-shadow:0 0 0 1px white;
+}
 .dc .month-prefix{font-size:9px;font-weight:500}
 .days>.dc.sel{box-shadow:none}
 body:not(.editing) .days>.dc.sel{background:transparent}
@@ -1153,24 +1160,31 @@ body:not(.editing) .days>.dc.sel{background:transparent}
 @media(min-width:960px){
   #calView:not([hidden]){display:flex;min-width:0;grid-column:1;grid-row:2/span 10;gap:12px}
   .days{
-    --fest-ink-size:12px;--fest-line:16px;--fest-label-y:42px;--fest-pad-x:10px;--fest-border:1px;
-    --fest-inset:7px;--fest-dash:11px;--fest-gap:4px;
+    --fest-top:7px;--fest-height:30px;--fest-art-height:54px;--fest-ink-size:12px;
   }
+  .fest-badge{display:none}
+  .fest-day-head{justify-content:flex-start}
+  .fest-markers{padding-inline:0;text-align:start}
   .dc.out-month .n{align-self:flex-start;min-width:28px;padding-inline:2px}
   .dc .month-prefix{font-size:11px}
   .dc .nm.mine{padding-inline:3px}
 }
+@media(max-width:959.98px){
+  .fest-start-word,.fest-marker[data-kind="end"]{display:none}
+  .fest-marker[data-kind="outgoing"]{word-spacing:-.28em;letter-spacing:-.02em}
+  .dc.out-month .n{flex-direction:column;gap:0;width:24px;border-radius:5px;line-height:12px}
+  .dc.out-month .month-prefix{white-space:nowrap;font-size:10px;line-height:10px}
+}
 @media(max-width:359px){
-  .days{--fest-inset:1px;--fest-dash:2px;--fest-gap:1px}
-  body.editing .days{--fest-ink-size:10.5px}
+  .fest-day-head{gap:0}
+  .fest-markers{padding-inline:2px;text-wrap:balance}
 }
 @media(min-width:960px) and (max-width:1023.98px){
-  .days{--fest-pad-x:4px;--fest-inset:2px;--fest-dash:4px;--fest-gap:2px;--fest-ink-size:11px}
   .dc .nm.ed{margin-inline:0}
   .dc .nm.mine{padding-inline:0}
 }
 @media(min-width:1024px){
-  .days{--fest-label-y:45px;--fest-pad-x:clamp(6px,.65vw,14px)}
+  .days{--fest-height:34px;--fest-art-height:62px;--fest-ink-size:clamp(12px,.9vw,14px)}
 }
 </style></head><body>
 <div class="app" id="app" inert>
@@ -1189,7 +1203,7 @@ body:not(.editing) .days>.dc.sel{background:transparent}
       <div id="calView" class="sec">
         <div id="holidayFeature"></div>
         <div class="group cal"><div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div><div class="days" id="days"></div></div>
-        <p class="key">上排是早班，下排是晚班，紅色日期有活動。點日期看當天值班，再點一次收起。</p>
+        <p class="key">上排是早班，下排是晚班，紅色日期或紅點代表有活動。點日期看當天值班，再點一次收起。</p>
       </div>
       <div id="listView" class="group" hidden></div>
     </section>
@@ -1238,7 +1252,7 @@ body:not(.editing) .days>.dc.sel{background:transparent}
 </div>
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="config.js?v=47"></script>
-<script src="parse.js?v=47"></script>
-<script src="app.js?v=47"></script>
+<script src="config.js?v=48"></script>
+<script src="parse.js?v=48"></script>
+<script src="app.js?v=48"></script>
 </body></html>
