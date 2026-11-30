@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 52;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 53;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -570,7 +570,8 @@ const dkey = (d, s) => d + "|" + s;
 const todayStr = () => new Date(now() + 8 * 3600000).toISOString().slice(0, 10); // 門市日期採台北時間。
 const mdw = date => { const k = date + "|am", p = parts(k); return p.m + " 月 " + p.d + " 日 " + wk(k) };
 const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch (e) { } } };
-let tab = "roster", mode = "cal", selDay = "", nextOpen = false, histOpen = false, editMode = false;
+let tab = "roster", mode = "cal", selDay = "", nextOpen = false, histOpen = false;
+let calendarEditor = null;
 function syncInteraction() {
   const gated = !$("gate").hidden;
   $("app").inert = $("navigation").inert = !!tour || gated || !!view || document.body.classList.contains("stale");
@@ -619,10 +620,11 @@ function readPublicCache() {
     return clean;
   } catch (e) { return null }
 }
-function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "editBar", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "memberMenu", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
   if (tour) endTour(false);
   manualTourScope = '';
+  calendarEditor = null;
   S = confirmedState = null; me = ''; ym = ''; selDay = ''; highlightedHoliday = holidayCardSignature = ''; rosterRetry = null;
   pendingQuick.clear(); quickIssues.clear();
   close(); wipePrivate();
@@ -633,12 +635,16 @@ function apply(j, fromCache = false) {
   if (tour) endTour(false); // 確認的新狀態（含權限異動）取代當前示範。
   waitingForApproval = j.need === 'wait';
   const identityChanged = j.need || (me && (j.me !== me || j.wishScope !== confirmedState?.wishScope));
-  const adminSheet = view && ['members', 'fixname', 'role', 'log', 'addEvent', 'addNote', 'del'].includes(view.t);
+  const adminSheet = view && ['members', 'fixname', 'role', 'log', 'addEvent', 'addNote', 'boardManage', 'del'].includes(view.t);
   const lostAccess = view && S && ((S.admin && !j.admin && adminSheet) ||
     (S.wishes && !j.wishes && view.t === 'reply') ||
     (S.holidayEditor && !j.holidayEditor && ['holidays', 'holidayEdit'].includes(view.t)) ||
-    (S.editor && !j.editor && ['editday', 'edit1', 'rosterImport', 'rosterUndo', 'rosterDelete', 'rosterRestore', 'dayReminders', 'addPoll', 'addOrder'].includes(view.t)) ||
+    (S.editor && !j.editor && ['editday', 'rosterImport', 'rosterUndo', 'rosterDelete', 'rosterRestore', 'dayReminders', 'addPoll', 'addOrder'].includes(view.t)) ||
     (view.t === 'orderEdit' && view.proxy && !(j.orders || []).some(x => x.id === view.id && x.manage)));
+  if (calendarEditor && !j.editor) {
+    calendarEditor = null;
+    if ($("toast").classList.contains("actionable")) toast("");
+  }
   if (identityChanged) clearMemberState();
   if (identityChanged || !j.editor) rosterRetry = null;
   if (!identityChanged && lostAccess) {
@@ -786,12 +792,8 @@ function boardActions(sb, type, record) {
   const share = recordShareButton(type, record.id);
   if (share) sb.append(share);
   if (!S.admin) return;
-  const isNote = type === 'notice', edit = el('button', 'btn gray', isNote ? '編輯公告' : '編輯活動');
-  const remove = el('button', 'btn red', isNote ? '刪除這則公告' : '刪除這個活動');
-  edit.onclick = () => open({t:isNote ? 'addNote' : 'addEvent', id:record.id});
-  remove.onclick = () => open({t:'del', kind:isNote ? 'delNote' : 'delEvent', id:record.id, name:isNote ? record.title : record.name});
-  const actions = el('div', 'board-actions');
-  actions.append(edit, remove); sb.append(actions);
+  const label = type === 'notice' ? '管理公告' : '管理活動';
+  sb.append(row('link', [main(label), chev()], () => open({t:'boardManage', type, id:record.id})));
 }
 let boardHistoryOpen = false;
 function renderBoard(today) {
@@ -832,6 +834,59 @@ function holidayDates(h) {
   const display = ds => ds.slice(0, 4) + '/' + Number(ds.slice(5, 7)) + '/' + Number(ds.slice(8)) + '（' + WD[dateOf(ds).getDay()] + '）';
   return display(h.start) + (h.start === h.end ? '' : ' 至 ' + display(h.end));
 }
+function dayEditButton(ds, inCalendar = false) {
+  const editing = inCalendar && !!calendarEditor;
+  const button = act(editing ? "完成修改" : "修改早晚班", () => {
+    if (!inCalendar) { open({ t:"editday", ds }); return }
+    calendarEditor = editing ? null : {};
+    render();
+    if (calendarEditor) $("editPersonAm")?.focus({preventScroll:true});
+    else $("dayEdit")?.focus({preventScroll:true});
+  });
+  if (inCalendar) {
+    button.setAttribute("aria-expanded", String(editing));
+    button.setAttribute("aria-controls", "dayd");
+  }
+  button.classList.add("day-edit");
+  return button;
+}
+function shiftEditor(ds, v) {
+  const fields = el('div', 'shift-editor'), R = roster();
+  for (const shift of ['am', 'pm']) {
+    const k = dkey(ds, shift), current = R[k] || '', otherPerson = R[other(k)];
+    const revision = (S.rosterRev || {})[k] || 0;
+    const names = shiftCandidates(k).slice();
+    if (current && !names.includes(current)) names.unshift(current);
+    const select = el('select', 'community-select');
+    select.id = shift === 'am' ? 'editPersonAm' : 'editPersonPm';
+    if (!current) {
+      const placeholder = el('option', '', '尚未排班，選擇同事');
+      placeholder.value = ''; placeholder.disabled = true;
+      select.append(placeholder);
+    }
+    for (const name of names) {
+      const busy = name === otherPerson && name !== current;
+      const option = el('option', '', name + (busy ? '（同天有班）' : ''));
+      option.value = name; option.disabled = busy; select.append(option);
+    }
+    select.value = current;
+    select.disabled = !!v.saving;
+    select.onchange = async () => {
+      const name = select.value;
+      if (!select.isConnected || !S?.editor || !name || name === current || v.saving) return;
+      v.saving = true;
+      fields.querySelectorAll('select').forEach(control => { control.disabled = true });
+      try {
+        if (await api('setShift', {k, name, before:current, rev:revision})) toast(sName(shift) + '已改成 ' + name);
+      } finally {
+        v.saving = false;
+        if (calendarEditor === v || view === v) render();
+      }
+    };
+    fields.append(field(sName(shift) + ' ' + hours(k), select));
+  }
+  return fields;
+}
 function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   const holiday = holidayOn(ds);
   if (holiday) out.push(row('holiday-detail', [holidayIcon(holiday), main(festivalName(holiday, true), holidayDates(holiday))]));
@@ -847,11 +902,10 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
     else if (waiting(k)) actions.append(el("span", "status wait", pendingShiftLabel(k)));
     else if (mine) actions.append(...ownShiftButtons(k));
     else if (mk.some(m => ok(m, k))) actions.append(act("跟他換", () => open({ t: "offer", k, to: R[k] })));
-    if (S.editor) actions.append(act("改人", () => open({ t: "edit1", k })));
     out.push(row("shiftrow day-shift", [person, actions.children.length ? actions : null]));
   }
   if (!R[dkey(ds, "am")] && !R[dkey(ds, "pm")]) out.push(el("div", "empty", S.editor
-    ? "這天尚未排班。要安排值班，請在班表選「開始修改」。"
+    ? "這天尚未排班。點「修改早晚班」就能安排值班。"
     : "這天尚未排班。可查看其他日期，或找排班同事確認。"));
   (S.events || []).filter(e => e.date === ds).forEach(e => out.push(row("link", [icon("board", "s"), main(e.name, [e.time, e.place].filter(Boolean).join("・")), chev()], () => open({ t: "event", e }))));
   if (!document.body.classList.contains('stale')) {
@@ -862,6 +916,10 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   }
   return out }
 function setTab(t, refreshContent = false) {
+  if (t !== 'roster' && calendarEditor) {
+    calendarEditor = null;
+    refreshContent = true;
+  }
   tab = t;
   try { sessionStorage.setItem("dutyTab", t) } catch (e) { }
   window.scrollTo(0, 0);
@@ -975,6 +1033,7 @@ function renderHolidayCards(holidays, today) {
 }
 
 function revealDayDetail() {
+  $("dayh").focus({preventScroll:true});
   $("dayh").scrollIntoView({ block: window.innerWidth < 960 ? "start" : "nearest" });
   if (window.innerWidth >= 960) $("dayd").querySelector(".find-cover")?.scrollIntoView({ block: "nearest" });
 }
@@ -1006,10 +1065,6 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
     const x = el('span', 'nm' + (R[k] === me ? ' mine' : ''));
     x.append(shiftIcon(shift), el('span', 'fn', R[k] || '—'), el('span', 'sn', shortName(R[k])));
     if (R[k] === me && waiting(k)) x.classList.add('wait');
-    if (S.editor && editMode) {
-      x.classList.add('ed');
-      x.onclick = ev => { ev.stopPropagation(); open({ t:'editday', ds, s:shift }) };
-    }
     nm.append(x);
   }
   c.append(nm);
@@ -1018,12 +1073,13 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
   if (ds === today) c.setAttribute('aria-current', 'date');
   c.setAttribute('aria-pressed', String(ds === selDay));
   c.onclick = () => {
-    if (S.editor && editMode) { open({ t:'editday', ds, s:'am' }); return }
     highlightedHoliday = '';
     ym = ds.slice(0, 7);
     selDay = selDay === ds ? '' : ds;
+    if (!selDay) calendarEditor = null;
     render();
     if (selDay) revealDayDetail();
+    else $('days').querySelector('[data-date="' + ds + '"]')?.focus({preventScroll:true});
   };
   return c;
 }
@@ -1083,13 +1139,15 @@ function renderMonthNav() {
     if (offset) b.append(icon('chev', offset < 0 ? 's previous' : 's'));
     b.onclick = () => {
       ym = offset ? moveCalendarDate(ym + '-01', 0, offset).slice(0, 7) : todayStr().slice(0, 7);
-      selDay = ''; highlightedHoliday = '';
+      selDay = calendarEditor ? (offset ? ym + '-01' : todayStr()) : ''; highlightedHoliday = '';
       render();
+      if (!offset) $('days').querySelector('[aria-current=date]')?.focus({preventScroll:true});
     };
     return b;
   }
   if (!nav.children.length) nav.append(monthButton('上個月', -1), monthButton('回到本月', 0), monthButton('下個月', 1));
   nav.children[0].disabled = ym <= '0001-01';
+  nav.children[1].hidden = ym === todayStr().slice(0, 7) && !selDay && !highlightedHoliday;
   nav.children[2].disabled = ym >= '9999-12';
 }
 
@@ -1115,12 +1173,8 @@ function render() {
     list.replaceChildren();
     $(id + "Sec").hidden = !pending.length;
     for (const p of pending) {
-      list.append(row("", [
-        main(p.name, "LINE 暱稱：" + (p.nick || "沒有")),
-        act("退回", () => api("reject", { sub: p.sub }), true),
-        act("改", () => open({ t: "fixname", p })),
-        act("核准", async () => { if (await api("approve", { sub: p.sub })) toast("已核准 " + p.name) })
-      ]));
+      list.append(row("link", [main(p.name, "LINE 暱稱：" + (p.nick || "沒有")), chev()],
+        () => open({ t: "fixname", sub: p.sub })));
     }
   }
 
@@ -1129,10 +1183,9 @@ function render() {
   inc.forEach(r => {
     const card = el("div", "card"), buttons = el("div", "btns");
     card.append(swapSummary(r)); appendSwapNote(card, r);
-    buttons.append(communityButton("不方便", () => api("decline", { id: r.id }).then(k => k && toast("已回覆不方便")), "gray"));
-    if (r.b && canAcceptFixed(r)) buttons.append(communityButton("同意換班", () => api("accept", { id: r.id }).then(k => k && toast("已換班"))));
-    else if (!r.b && swapChoices(r).length) buttons.append(communityButton("挑一班給他", () => open({ t: "swap", id: r.id })));
-    else card.append(el("span", "meta", r.b ? "原定班次已換人、結束或有其他申請。" : recipientReason(r)));
+    const choose = !r.b && swapChoices(r).length > 0;
+    if (!choose && !canAcceptFixed(r)) card.append(el("span", "meta", r.b ? "原定班次已換人、結束或有其他申請。" : recipientReason(r)));
+    buttons.append(communityButton(choose ? "挑一班給他" : "回覆換班", () => open({ t: "swap", id: r.id })));
     card.append(el("span", "meta", "還剩 " + left(r) + " 天可以回覆"), buttons);
     inbox.append(card);
   });
@@ -1142,7 +1195,7 @@ function render() {
   const card = el("div", "next"), lab = el("div", "lab"); lab.append(el("span", null, "你的下一班"));
   if (upcoming) { const p = parts(upcoming), dayDiff = k => (Date.parse(k.slice(0, 10)) - Date.parse(today)) / DAY, whenTxt = n => n === 0 ? "今天" : n === 1 ? "明天" : n + " 天後";
     const showShift = k => {
-      nextOpen = false; selDay = k.slice(0, 10); ym = selDay.slice(0, 7); render();
+      calendarEditor = null; nextOpen = false; selDay = k.slice(0, 10); ym = selDay.slice(0, 7); render();
       revealDayDetail();
     };
     lab.append(el("span", "when", whenTxt(dayDiff(upcoming))));
@@ -1150,7 +1203,7 @@ function render() {
     const sh = el("div", "shift"); sh.append(shiftIcon(p.s), el("b", null, sName(p.s)), el("span", null, hours(upcoming)));
     card.append(lab, big, sh);
     const actions = el("div", "shift-actions");
-    actions.append(act("查看這班", () => showShift(upcoming)), ...ownShiftButtons(upcoming));
+    actions.append(act("查看這班", () => showShift(upcoming)));
     card.append(actions);
     const rest = mineAll.slice(1);
     if (rest.length) { const tg = el("button", "more" + (nextOpen ? " on" : "")); tg.append(el("span", null, nextOpen ? "收起" : "之後還有 " + rest.length + " 班"), chev()); tg.setAttribute("aria-expanded", nextOpen ? "true" : "false"); tg.onclick = () => { nextOpen = !nextOpen; render() }; card.append(tg);
@@ -1162,12 +1215,6 @@ function render() {
   // 有人在找代班
   const cv = $("covers"); cv.replaceChildren(); const openC = S.covers.filter(c => c.state === "open" && c.from !== me && R[c.k] === c.from && !shiftEnded(c.k)); $("coverSec").hidden = !openC.length;
   openC.forEach(c => { const can = canCover(me, c.k); cv.append(shiftRow(c.k, can ? act("我可以", () => open({ t: "take", c })) : el("span", "status", "你同天有班"))) });
-
-  // 直接修改班表（只有澤君和排班人員看得到）
-  const eb0 = $("editBar"); eb0.replaceChildren(); eb0.hidden = !S.editor; eb0.className = "ebar" + (editMode ? " on" : ""); if (!S.editor) editMode = false;
-  document.body.classList.toggle("editing", !!(S.editor && editMode));
-  if (S.editor) { const tx = el("div", "main"); tx.append(el("b", null, editMode ? "修改中" : "修改班表"), el("span", null, editMode ? "點選日期，再選要修改的班別" : "你可以直接換人，不用對方同意"));
-    const bt = el("button", "act" + (editMode ? " solid" : ""), editMode ? "完成" : "開始修改"); bt.onclick = () => { editMode = !editMode; render() }; eb0.append(tx, bt) }
 
   // 月曆／清單
   // 澤君 1130「不需要全店清單」：只留月曆，不再顯示切換鈕。
@@ -1181,12 +1228,21 @@ function render() {
   const dh = $("dayh"), dd = $("dayd"); dh.replaceChildren(); dd.replaceChildren(); dh.hidden = dd.hidden = !selDay;
   if (selDay) { const xb = el("button", "x"); xb.setAttribute("aria-label", "收起這一天"); xb.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; xb.onclick = () => {
     const date = selDay;
-    selDay = ""; render();
+    calendarEditor = null; selDay = ""; render();
     const cell = Array.from(days.children).find(n => n.getAttribute('data-date') === date);
     cell?.focus({preventScroll:true});
     cell?.scrollIntoView({block:window.innerWidth < 960 ? 'center' : 'nearest'});
   };
-    dh.append(el("b", null, mdw(selDay) + (selDay === today ? "・今天" : "")), xb); dayRows(selDay).forEach(r => dd.append(r)) }
+    dh.append(el("b", null, mdw(selDay) + (selDay === today ? "・今天" : "")));
+    if (S.editor) {
+      const edit = dayEditButton(selDay, true);
+      edit.id = "dayEdit";
+      dh.append(edit);
+    }
+    dh.append(xb);
+    if (calendarEditor && S.editor) dd.append(shiftEditor(selDay, calendarEditor));
+    else dayRows(selDay).forEach(r => dd.append(r));
+  }
 
   // 換班紀錄
   const log = $("log"); log.replaceChildren(); const inM = k => k.slice(0, 7) === ym;
@@ -1200,7 +1256,7 @@ function render() {
   hist.forEach(r => {
     const m = el("div", "main"); m.append(swapSummary(r)); appendSwapNote(m, r);
     const pending = r.state === "wait" && r.from === me;
-    const status = r.state === "wait" && r.to === me ? act(r.b ? "去回覆" : "去挑班", () => open({ t: "swap", id: r.id })) : el("span", "status " + r.state, shiftRecordStatus(r));
+    const status = el("span", "status " + r.state, shiftRecordStatus(r));
     log.append(row("swap-history", [m, pending ? recordShareButton("swap", r.id) : null, pending ? act("撤回", () => api("withdraw", { id: r.id }), true) : status]));
   });
 
@@ -1219,14 +1275,17 @@ function render() {
 
   // 管理
   renderRosterMenu();
-  $('holidaySec').hidden = !S.holidayEditor;
+  $('calendarSetupSec').hidden = !S.holidayEditor && !canEditDayReminders();
+  $('holidayManage').hidden = !S.holidayEditor;
   $('holidayManage').onclick = () => { if (S.holidayEditor) open({ t:'holidays' }) };
-  $('dayReminderSec').hidden = !canEditDayReminders();
+  $('dayReminderEdit').hidden = !canEditDayReminders();
   $('dayReminderEdit').onclick = () => { if (canEditDayReminders()) open({ t: 'dayReminders' }) };
-  $("adminLogSec").hidden = !S.admin;
+  $("memberSec").hidden = $("adminLogSec").hidden = !S.admin;
+  const members = $("memberMenu"); members.replaceChildren();
   const lg = $("adminLog"); lg.replaceChildren();
   if (S.admin) { const bound = (S.members || []).filter(m => m.status === "已核准" || m.status === "管理員").length;
-    lg.append(row("", [icon("admin"), main("成員名單", "已綁定 " + bound + "／" + memberNames().length + " 人"), chev()], () => open({ t: "members" })), row("", [icon("board"), main("操作紀錄", "誰在什麼時候做了什麼"), chev()], () => open({ t: "log" }))) }
+    members.append(row("", [icon("admin"), main("成員名單", "已綁定 " + bound + "／" + memberNames().length + " 人"), chev()], () => open({ t: "members" })));
+    lg.append(row("", [icon("board"), main("操作紀錄", "誰在什麼時候做了什麼"), chev()], () => open({ t: "log" }))) }
   renderCommunity();
   if (view && !FORM[view.t]) drawSheet();                                          // 正在填的表單不重畫，免得背景更新把打到一半的字清掉
 }
@@ -1307,23 +1366,12 @@ function drawSheet() {
     }
     return;
   }
-  if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : ""); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
-  } else if (v.t === "editday") { const k = dkey(v.ds, v.s), cur = R[k] || "", sameDay = R[other(k)], rev = (S.rosterRev || {})[k] || 0; head(mdw(v.ds), "先選早班或晚班，再點要換成誰。點了就直接改好");
-    const seg = el("div", "seg big"); [["am", "早班"], ["pm", "晚班"]].forEach(([x, n]) => { const b = el("button", v.s === x ? "on" : ""), top = el("span", "sl"); top.append(shiftIcon(x), el("span", null, n)); b.append(top, el("b", null, R[dkey(v.ds, x)] || "沒排人")); b.onclick = () => { v.s = x; drawSheet() }; seg.append(b) }); sb.append(seg);
-    const g = el("div", "group");
-    shiftCandidates(k).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row(isCur ? "cur" : "", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班，不能選" : ""), isCur ? el("span", "status ok", "✓") : busyDay ? null : chev()], isCur || busyDay ? null : async () => { if (await api("setShift", { k, name: n, before: cur, rev })) toast(sName(v.s) + "已改成 " + n) })) });
-    sb.append(g); const done = el("button", "btn", "完成"); done.onclick = close; sb.append(done); return;
-  } else if (v.t === "edit1") { const k = v.k, cur = R[k] || "", sameDay = R[other(k)], rev = (S.rosterRev || {})[k] || 0; head("這一班改成誰", full(k) + (cur ? "，現在是 " + cur : "，現在沒排人") + "。點名字就直接改好");
-    const g = el("div", "group");
-    shiftCandidates(k).forEach(n => { const isCur = n === cur, busyDay = n === sameDay; g.append(row("", [main(n, isCur ? "現在就是他" : busyDay ? "同一天已經有另一班，不能選" : ""), isCur || busyDay ? null : chev()], isCur || busyDay ? null : () => send("setShift", { k, name: n, before: cur, rev }, full(k) + " 已改成 " + n))) });
-    sb.append(g);
+  if (v.t === "day") { head(mdw(v.ds), v.ds === todayStr() ? "今天" : ""); if (S.editor) sb.append(dayEditButton(v.ds)); const g = el("div", "group"); dayRows(v.ds).forEach(r => g.append(r)); sb.append(g);
+  } else if (v.t === "editday") {
+    if (!S.editor) { close(); return }
+    head(mdw(v.ds) + "・修改早晚班", "選取姓名就會更新班表。");
+    sb.append(shiftEditor(v.ds, v));
   } else if (v.t === "pick") { head("想找誰換班", "你的班：" + full(v.k));
-    if (canRequestCover(v.k)) {
-      const section = el("section", "pick-group"), group = el("div", "group");
-      group.append(row("link", [main("找代班", "不指定對象，誰有空誰接"), chev()], () => open({ t: "post", k: v.k })));
-      section.append(el("h4", null, "誰都可以"), group);
-      sb.append(section);
-    }
     const candidates = new Map(), group = el("div", "group");
     const others = rosterKeys().filter(k => R[k] !== me);
     if (R[v.k] === me) others.filter(k => ok(v.k, k)).forEach(k => {
@@ -1338,7 +1386,7 @@ function drawSheet() {
     });
     if (!candidates.size) group.append(el("div", "empty", noSwapReason(v.k, others, me)));
     const colleagues = el("section", "pick-group pick-colleagues");
-    colleagues.append(el("h4", null, "指定某位同事"), group);
+    colleagues.append(group);
     sb.append(colleagues);
   } else if (v.t === "offer") { if (!v.to) v.to = R[v.k]; head("拿哪一班跟他換", "想要 " + R[v.k] + " 的 " + full(v.k));
     const g = el("div", "group"), list = R[v.k] === v.to ? myKeys().filter(m => ok(m, v.k)) : []; if (!list.length) g.append(el("div", "empty", noSwapReason(v.k, myKeys(), v.to)));
@@ -1390,6 +1438,17 @@ function drawSheet() {
       if (inLine) { mb.removeAttribute("target"); mb.onclick = () => { mb.textContent = "正在開啟地圖" } } sb.append(mb) }
     if (e.desc) { const d = el("div", "group"), n = el("div", "note"); n.append(el("small", null, "活動內容"), el("p", null, e.desc)); d.append(n); sb.append(d) }
     boardActions(sb, 'event', e);
+  } else if (v.t === "boardManage") {
+    if (!S.admin) { close(); return }
+    const note = v.type === 'notice', noun = note ? '公告' : '活動';
+    const record = (note ? S.notes : S.events)?.find(item => item.id === v.id);
+    if (!record) { head('這筆' + noun + '已移除'); return }
+    const title = note ? record.title : record.name;
+    head('管理' + noun, title);
+    const choices = el('div', 'group');
+    choices.append(row('', [main('編輯' + noun), chev()], () => open({t:note ? 'addNote' : 'addEvent', id:v.id})),
+      row('', [main(note ? '刪除這則公告' : '刪除這個活動'), chev()], () => open({t:'del', kind:note ? 'delNote' : 'delEvent', id:v.id, name:title})));
+    sb.append(choices);
   } else if (v.t === "addNote") {
     const n = v.id && (S.notes || []).find(note => note.id === v.id);
     if (v.id && !n) { head("找不到這則公告", "這則公告已移除。"); return }
@@ -1444,10 +1503,22 @@ function drawSheet() {
     sb.append(g);
     const ni = input("text", "名字，例如店長、秘書的名字"), ab = el("button", "btn gray", "新增這個人"); ab.onclick = () => { const nm = ni.value.trim(); if (!nm) { $("ss").textContent = "請先填名字"; return } if (Array.from(nm).length > 20) { $("ss").textContent = "名字最多 20 個字"; return } openMemberRole(nm) };
     sb.append(field("加入不在班表上的人（店長、秘書、美編、助理）", ni), ab);
-  } else if (v.t === "fixname") { head("改名並核准", "LINE 暱稱：" + (v.p.nick || "沒有") + "。他選的是「" + v.p.name + "」，點正確的名字就會改好並核准");
-    const taken = (S.members || []).filter(x => x.sub !== v.p.sub && x.status !== "已退回").map(x => x.name), g = el("div", "group member-names");
-    (S.names || []).filter(n => taken.indexOf(n) < 0).forEach(n => { const r = el("button", "row"), m = el("div", "main"); m.append(el("b", null, n)); if (n === v.p.name) m.append(el("small", null, "他自己選的")); r.append(m, chev()); r.onclick = () => send("approve", { sub: v.p.sub, name: n }, "已改成 " + n + " 並核准"); g.append(r) });
-    sb.append(g);
+  } else if (v.t === "fixname") {
+    const p = S.admin && (S.pending || []).find(x => x.sub === v.sub);
+    if (!p) { head("這筆申請已處理"); return }
+    head("核對申請", p.name + "・LINE 暱稱：" + (p.nick || "沒有"));
+    const actions = el("div", "btns");
+    actions.append(communityButton("核准", () => send("approve", { sub:p.sub }, "已核准 " + p.name)),
+      communityButton("退回", () => send("reject", { sub:p.sub }, "已退回申請"), "gray"));
+    sb.append(actions);
+    const taken = new Set((S.members || []).filter(x => x.sub !== p.sub && x.status !== "已退回").map(x => x.name));
+    const choices = (S.names || []).filter(n => n !== p.name && !taken.has(n));
+    if (choices.length) {
+      sb.append(rosterSelect("改名並核准", "approveNameChange",
+        [["", "選擇正確的姓名"], ...choices.map(name => [name, name])], "", name => {
+          if (name) send("approve", { sub:p.sub, name }, "已改成 " + name + " 並核准");
+        }));
+    }
   } else if (v.t === "role") { head(v.name + " 的權限", v.fresh ? "選一種，他之後點連結就選得到自己的名字" : "已在成員名單。點其他權限會直接改好。");
     const g = el("div", "group");
     const opt = (role, title, sub) => {
@@ -1717,12 +1788,12 @@ function drawDayReminders(sb, v, head) {
       label.append(box, el('span', '', WD[d])); days.append(label);
     }
     const controls = el('div', 'reminder-tools');
-    for (const [direction, label] of [[-1, '上移'], [1, '下移']]) {
-      const to = index + direction, move = el('button', 'olink', label);
-      move.disabled = to < 0 || to >= v.items.length;
-      move.onclick = () => { v.items.splice(index, 1); v.items.splice(to, 0, item); redraw(to) };
-      controls.append(move);
-    }
+    const positions = v.items.map((_, i) => [String(i), '第 ' + (i + 1) + ' 條']);
+    if (positions.length > 1) controls.append(rosterSelect('順序', 'reminderPosition' + index,
+      positions, String(index), value => {
+        const to = Number(value);
+        v.items.splice(index, 1); v.items.splice(to, 0, item); redraw(to);
+      }));
     const remove = el('button', 'olink red', '刪除');
     remove.onclick = () => { v.items.splice(index, 1); redraw(Math.min(index, v.items.length - 1)) };
     controls.append(remove); rule.append(days, controls); sb.append(rule);
@@ -1891,7 +1962,7 @@ function drawMonthSheet(sb, v, head) {
 }
 
 function showRosterMonth(month) {
-  ym = month; selDay = ''; editMode = false; setTab('roster'); close();
+  ym = month; selDay = ''; calendarEditor = null; setTab('roster'); close();
 }
 
 function rosterDate(k) {
@@ -2787,11 +2858,12 @@ function communityManagement(parent, v, x, poll) {
   box.ontoggle = () => { if (box.isConnected) v.managementOpen = box.open };
   const actions = el('div', 'olinks'), suffix = poll ? 'Poll' : 'Order';
   const share = recordShareButton(poll ? 'poll' : 'order', x.id);
-  if (share) actions.append(share);
+  box.append(summary);
+  if (share) box.append(share);
   actions.append(textLink(x.closed ? '重新開放' : poll ? '截止投票' : '截止收單', () =>
     communitySubmit((x.closed ? 'reopen' : 'close') + suffix, { id: x.id }, x.closed ? '已重新開放，改為手動截止' : '已截止', null, { t: poll ? 'poll' : 'order', id: x.id, managementOpen: true })));
   actions.append(textLink('刪除', () => open({ t: 'del', kind: 'del' + suffix, id: x.id, name: x.title }), 'red'));
-  box.append(summary, actions);
+  box.append(actions);
   if (poll) box.append(el('p', 'detail-caption', x.missing.length ? '還沒投：' + x.missing.join('、') : '大家都投了'));
   parent.append(box);
 }
@@ -2996,7 +3068,7 @@ function drawCommunity(sb, v, head) {
   layout.append(summary); sb.append(layout);
 }
 
-const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, fixname: 1, rosterImport: 1, rosterUndo: 1, rosterDelete: 1, rosterRestore: 1, holidayEdit: 1, dayReminders: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
+const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, rosterImport: 1, rosterUndo: 1, rosterDelete: 1, rosterRestore: 1, holidayEdit: 1, dayReminders: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
 const retryableWrites = new Set(["addNote", "addEvent", "addWish", "post", "take", "accept", "decline"]);
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) {
@@ -3030,7 +3102,7 @@ async function send(action, extra, done) {
     }
     if (submit) { submit.disabled = false; submit.textContent = uncertain ? '確認上次送出' : current.submitLabel }
   }
-  const keep = current && (FORM[current.t] || current.t === "swap" || (uncertain && retryableWrites.has(action)));
+  const keep = current && (FORM[current.t] || current.t === "swap" || current.t === "fixname" || (uncertain && retryableWrites.has(action)));
   if (view === current && (ok || !keep)) close();
   if (ok) toast(done);
 }
@@ -3476,8 +3548,8 @@ async function shareRecord(type, record) {
 function tourSteps(state) {
   if (!state?.me || state.need) return [];
   const steps = [];
-  function add(id, tab, title, body, selector, ripple = false) {
-    steps.push({id, tab, title, body, selector, ripple, since: 1});
+  function add(id, tab, title, body, selector, ripple = false, since = 1) {
+    steps.push({id, tab, title, body, selector, ripple, since});
   }
   add('welcome', 'roster', '從 LINE 群組開值班表', '不用註冊。第一次點連結或卡片，選自己的名字等澤君核准。', '#title');
   add('next', 'roster', '你的下一班', '哪天值班、幾點開始都在這裡。點「查看這班」看當天安排。', '#next .next');
@@ -3487,13 +3559,13 @@ function tourSteps(state) {
   add('postCover', 'roster', '臨時有事找代班', '在自己的班按「找代班」，有空的同事就能接手。', '#dayd .find-cover', true);
   add('cover', 'roster', '有人在找代班', '有人找代班時，班表上方會列出來。有空就按「我可以」再確認。', '#covers .row', true);
   add('holiday', 'roster', '看看哪幾天放假', '月曆上方的卡片寫了假期日期，點一下，月曆會標出那幾天。', '#holidayFeature .fest-card', true);
-  add('months', 'roster', '看上個月或下個月', '左箭頭往前一個月，右箭頭往後。按「本月」回來。', '#mon');
+  add('months', 'roster', '看上個月或下個月', '左右箭頭切換月份。看其他月份時，按「本月」就能回來。', '#mon');
   add('board', 'board', '公告和活動都在這裡', '點公告看店裡的通知，點活動看時間和地點。', '#p-board h1');
   add('community', 'community', '還有什麼要回？', '沒投的票、還沒點的餐，都在「待你回覆」。點進去就能選。', '#communityList .community-heading-list');
   add('wish', 'wish', '想跟澤君說什麼', '點「我要許願」寫下來，只有澤君看得到。回覆也在這一頁。', '#wishBtn');
 
   if (state.editor) {
-    add('edit', 'roster', '直接改班表', '按「開始修改」，點日期選早班或晚班，再選要值班的人。', '#editBar button');
+    add('edit', 'roster', '修改早班或晚班', '點日期，按「修改早晚班」選人。要接著改別天，直接點月曆日期，改好按「完成修改」。', '#dayEdit', true);
     if (Array.isArray(state.rosterNames)) {
       add('import', 'admin', '從 Excel 匯入班表', '點「選擇班表」，先預覽再確認。匯入後可以還原。', '#rosterImportOpen');
       if (Object.prototype.hasOwnProperty.call(state, 'lastDeletion')) {
@@ -3509,8 +3581,8 @@ function tourSteps(state) {
     add('create', 'community', '請大家投票或點餐', '點「發起投票」列選項，或點「發起點餐」填菜單。', '#communityCreate');
   }
   if (state.admin) {
-    add('approve', 'admin', '核准新同事', '在「等你核准」看名字和 LINE 暱稱。確認是本人再按「核准」。', '#adminPend .row');
-    add('members', 'admin', '查看同事的權限', '點「成員名單」找到同事，按名字旁的「權限」就能改。', '#adminLog .row:first-child');
+    add('approve', 'admin', '核准新同事', '點待核准的名字，核對 LINE 暱稱，再按「核准」。', '#adminPend .row');
+    add('members', 'admin', '查看同事的權限', '點「成員名單」找到同事，按名字旁的「權限」就能改。', '#memberMenu .row');
     add('log', 'admin', '查誰改過班表', '點「操作紀錄」看誰在什麼時候改了班，最新一筆在最上面。', '#adminLog .row:last-child');
     if (Array.isArray(state.wishes)) {
       add('reply', 'wish', '回覆同事的願望', '點願望旁的「回覆」，對方會在「我許的願」看到。', '#wishList .note .act');
@@ -3523,7 +3595,7 @@ function tourSteps(state) {
 // 所有範例只供這一次同步繪圖。只用實際的畫面元件，不呼叫業務動作或儲存頁籤。
 function showTourStep(step, session) {
   if (!session.tourOrigin) {
-    session.tourOrigin = {tab, ym, selDay, nextOpen, editMode, highlightedHoliday,
+    session.tourOrigin = {tab, ym, selDay, nextOpen, calendarEditor, highlightedHoliday,
       scrollX: window.scrollX, scrollY: window.scrollY,
       holidayScroll: $('holidayFeature').firstElementChild?.scrollLeft || 0, account: S.wishScope};
   }
@@ -3543,13 +3615,14 @@ function showTourStep(step, session) {
   tab = step.tab;
   ym = origin.ym;
   selDay = '';
-  nextOpen = editMode = false;
+  nextOpen = false; calendarEditor = null;
   highlightedHoliday = '';
   let keyToShow = '';
   let holidayStart = '';
   const sampleName = me === '示範同事' ? '示範夥伴' : '示範同事';
   try {
     S = preview;
+    if (step.id === 'edit') selDay = ym + '-01';
     // 日期明細與換班選人優先用本人未結束的班。尚未排班也能看到操作的位置。
     if (['next', 'calendar', 'day', 'swap', 'postCover'].includes(step.id)) {
       const future = myKeys().filter(k => !shiftEnded(k));
@@ -3661,7 +3734,7 @@ function clearTourStep(session) {
   session.demoView = null;
   if (S && S.wishScope === origin.account) {
     tab = origin.tab; ym = origin.ym; selDay = origin.selDay;
-    nextOpen = origin.nextOpen; editMode = origin.editMode; highlightedHoliday = origin.highlightedHoliday;
+    nextOpen = origin.nextOpen; calendarEditor = origin.calendarEditor; highlightedHoliday = origin.highlightedHoliday;
     render();
     const gallery = $('holidayFeature').firstElementChild;
     if (gallery) gallery.scrollLeft = origin.holidayScroll;
@@ -3898,7 +3971,16 @@ const deferredTours = new Set();
 let tourScheduled = false;
 
 function seenTourRelease(scope) {
-  return Math.max(seenTours.get(scope) || 0, Number(store.get('dutyTour/' + scope)) || 0);
+  const key = 'dutyTour/' + scope;
+  return Math.max(seenTours.get(scope) || 0, Number(store.get(key)) || 0, Number(ss.get(key)) || 0);
+}
+
+function rememberTourRelease(scope) {
+  const key = 'dutyTour/' + scope;
+  const release = Math.max(TOUR_RELEASE, seenTourRelease(scope));
+  seenTours.set(scope, release);
+  store.set(key, String(release));
+  ss.set(key, String(release));
 }
 
 function scheduleTour() {
@@ -3912,13 +3994,30 @@ function scheduleTour() {
     const replay = manualTourScope === scope;
     manualTourScope = '';
     const seen = seenTourRelease(scope);
-    if (!replay && (seen >= TOUR_RELEASE || deferredTours.has(scope))) return;
+    if (!replay && seen >= TOUR_RELEASE) {
+      // 沿用 v51/v52 的裝置紀錄；同一分頁日後讀不到其中一份時仍記得。
+      const key = 'dutyTour/' + scope;
+      if (Number(ss.get(key)) < seen) ss.set(key, String(seen));
+      if (Number(store.get(key)) < seen) store.set(key, String(seen));
+      return;
+    }
+    if (!replay && deferredTours.has(scope)) return;
     const steps = tourSteps(confirmedState).filter(step => step.since <= TOUR_RELEASE && (replay || step.since > seen));
     if (!steps.length) return;
+    // 無法保存首次教學進度的瀏覽器，改由本人點「怎麼用」，免得每次開頁都打擾。
+    if (!replay && !seen) {
+      const key = 'dutyTour/' + scope;
+      store.set(key, '0');
+      if (store.get(key) !== '0') return;
+    }
     tour = {scope, steps, index: 0, origin: document.activeElement};
     syncInteraction();
     displayTourStep(0);
-    if (tour) $('tourNext').focus({preventScroll: true});
+    if (tour && !tour.closing) {
+      // 在第一個打亮目標顯示後就記下。更新或關閉分頁時，不會再從頭自動播。
+      rememberTourRelease(scope);
+      $('tourNext').focus({preventScroll: true});
+    }
   });
 }
 
@@ -3948,11 +4047,7 @@ function endTour(remember) {
   const session = tour;
   if (!session || (remember && session.closing)) return;
   session.closing = true;
-  if (remember) {
-    const release = Math.max(TOUR_RELEASE, seenTourRelease(session.scope));
-    seenTours.set(session.scope, release);
-    store.set('dutyTour/' + session.scope, String(release));
-  }
+  if (remember) rememberTourRelease(session.scope);
   // 框還看得見時，底下的日期或面板也要留在原位。若登入失效則立即收起。
   tourPresentation.hide(() => {
     if (tour !== session) return;
