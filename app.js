@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 57;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 58;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -93,7 +93,7 @@ function followSharedLink() {
   const [page, collection, label] = sharedDestinations[type];
   const dates = type === 'day' ? sharedDates(id) : null;
   const item = collection && (S[collection] || []).find(record => String(record.id) === id);
-  const ownSwap = type === 'swap' && item && (item.from === me || item.to === me);
+  const ownSwap = type === 'swap' && item && (myParty(item, 'from') || myParty(item, 'to'));
   const day = dates?.[0] || (type === 'event' && item?.date) || (ownSwap && item.a.slice(0, 10));
   linkedShiftKey = dates?.length === 1 && shift && hasOpenShifts() ? dates[0]+'|'+shift : null;
   if (day) { ym = day.slice(0, 7); selDay = day }
@@ -113,7 +113,7 @@ function followSharedLink() {
     }
   }
   else if (!item) toast(label + '已找不到，請向分享的人確認');
-  else if (type === 'swap' && item.from !== me && item.to !== me) toast('這筆申請只有換班雙方可以開啟');
+  else if (type === 'swap' && !myParty(item, 'from') && !myParty(item, 'to')) toast('這筆申請只有換班雙方可以開啟');
   else {
     open(type === 'event' ? { t: type, id: item.id, boardOrigin:true } : { t: type, id: item.id });
     if (item.closed) toast(label + '已截止，可以查看結果');
@@ -135,7 +135,7 @@ const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測�
 const DAY = 864e5, LIMIT = 3;
 let S = null, me = "", ym = "", view = null, busy = false, skew = 0;
 let confirmedState = null, requestTail = Promise.resolve(), requestCount = 0;
-let waitingForApproval = false;
+let waitingForApproval = false, verificationPending = false;
 let tour = null, manualTourScope = '';
 const pendingQuick = new Set(), quickIssues = new Map();
 let rosterRetry = null;
@@ -153,7 +153,17 @@ const other = k => { const [d, s] = k.split("|"); return d + "|" + (s === "am" ?
 const now = () => Date.now() + skew;
 const roster = () => S.roster;
 const rosterKeys = () => Object.keys(roster()).sort();
-const myKeys = () => rosterKeys().filter(k => roster()[k] === me);
+function isMyShift(k, state = S) {
+  return Array.isArray(state?.myShiftKeys) ? state.myShiftKeys.includes(k) : state?.roster?.[k] === me;
+}
+const myKeys = () => Array.isArray(S.myShiftKeys) ? S.myShiftKeys : rosterKeys().filter(k => isMyShift(k));
+const shiftOwner = k => S.activeShiftOwners?.[k] || roster()[k];
+// 申請保留當時填的姓名。只有後端能把那一班的舊名連回現在的班主。
+const recordOwnerMatches = (k, name) => !!k && (roster()[k] === name || shiftOwner(k) === name);
+const myParty = (row, side) => {
+  const field = {from:'isFrom', to:'isTo', by:'isBy'}[side];
+  return typeof row[field] === 'boolean' ? row[field] : row[side] === me;
+};
 // 與後端共用門市規則：台北時間到下班整點，班次即結束。
 function shiftEnded(k) {
   const end = hours(k).slice(-5);
@@ -163,21 +173,21 @@ const waiting = (k, exceptId) => (S.busySlots || []).some(slot => slot.k === k &
   S.reqs.some(r => r.id !== exceptId && r.state === "wait" && (r.a === k || r.b === k)) ||
   S.covers.some(c => c.state === "open" && c.k === k);
 const left = x => Math.max(0, Math.ceil((x.at + LIMIT * DAY - now()) / DAY));
-const clash = (who, give, take) => { const o = other(take); return o !== give && roster()[o] === who };
-const canCover = (who, k) => roster()[k] !== who && !clash(who, k, k);
-const canRequestCover = k => !!me && roster()[k] === me && !shiftEnded(k) && !waiting(k);
+const clash = (who, give, take) => { const o = other(take); return o !== give && (who === me ? isMyShift(o) : shiftOwner(o) === who) };
+const canCover = (who, k) => (who === me ? !isMyShift(k) : shiftOwner(k) !== who) && !clash(who, k, k);
+const canRequestCover = k => !!me && isMyShift(k) && !shiftEnded(k) && !waiting(k);
 const dayHours = k => isSun(k) ? 5 : 6;
 function ok(a, b, exceptId) {
-  const from = roster()[a], to = roster()[b];
+  const from = shiftOwner(a), to = shiftOwner(b);
   return from && to && from !== to && !shiftEnded(a) && !shiftEnded(b) &&
     !waiting(a, exceptId) && !waiting(b, exceptId) && !clash(from, a, b) && !clash(to, b, a);
 }
 function swapChoices(r) {
-  if (r.state !== "wait" || r.to !== me || roster()[r.a] !== r.from || left(r) === 0) return [];
-  return Object.keys(roster()).filter(k => roster()[k] === me && ok(r.a, k, r.id)).sort();
+  if (r.state !== "wait" || !myParty(r, 'to') || !recordOwnerMatches(r.a, r.from) || left(r) === 0) return [];
+  return myKeys().filter(k => ok(r.a, k, r.id));
 }
 function noSwapReason(k, choices, owner, exceptId) {
-  if (roster()[k] !== owner) return "這一班已換人或取消，請重新選班。";
+  if (!(owner === me ? isMyShift(k) : recordOwnerMatches(k, owner))) return "這一班已換人或取消，請重新選班。";
   if (shiftEnded(k)) return "這一班已結束。";
   if (waiting(k, exceptId)) return "這一班已有換班或代班申請。";
   if (!choices.length) return "已排定的班表裡沒有可選的班。若要跨月換班，請先請排班人員匯入該月班表。";
@@ -188,7 +198,7 @@ function recipientReason(r) {
   return left(r) === 0 ? "回覆期限已到。" : noSwapReason(r.a, myKeys(), r.from, r.id);
 }
 function canAcceptFixed(r) {
-  return r.to === me && roster()[r.a] === r.from && roster()[r.b] === me && ok(r.a, r.b, r.id);
+  return myParty(r, 'to') && recordOwnerMatches(r.a, r.from) && isMyShift(r.b) && ok(r.a, r.b, r.id);
 }
 const LABEL = { wait: "等對方回覆", ok: "已換班", no: "對方不方便", cancel: "已撤回", expired: "班表已變更，申請失效", timeout: "超過 3 天沒回覆，已取消", open: "找代班中", taken: "已有人接手" };
 const pendingShiftLabel = k => S.covers.some(c => c.state === "open" && c.k === k) ? LABEL.open : "申請中";
@@ -341,6 +351,11 @@ function api(action, extra, edit, onFailure, onSuccess) {
   return result;
 }
 async function request(action, extra, edit, onFailure, onSuccess) {
+  if (verificationPending && action !== 'state') {
+    if (edit) { pendingQuick.delete(edit); projectQuick() }
+    if (onFailure) onFailure('班表待核對，請先重新讀取。', false);
+    return false;
+  }
   let tmo;
   try {
     const c = await creds();
@@ -383,9 +398,16 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       ss.set("dutyRelogin", "1"); relogin(); return false }
     ss.remove("dutyRelogin");
     if (j.need && action !== "state" && action !== "claim") { apply(j); return false }          // 身分被解除或還沒核准：這次動作沒有成功，不能當成功
-    if (j.error || j.readOnly || j.confirmed === false) {
-      if (action === 'state' || j.readOnly || j.confirmed === false) withholdNewActions();
-      if (!j.error) j.error = j.detail || '班表還在核對，請稍後重新整理';
+    if (j.readOnly || j.confirmed === false) {
+      verificationPending = true;
+      if (edit) { pendingQuick.delete(edit); projectQuick() }
+      const message = [j.error, j.detail].filter(Boolean).join(' ') || '班表還在核對，請稍後重新讀取。';
+      if (onFailure) onFailure(message, false);
+      retryGate('班表待核對', message);
+      return false;
+    }
+    if (j.error) {
+      if (action === 'state') withholdNewActions();
       if (["take", "unpost"].includes(action) && j.error.startsWith("找不到這筆")) j.error = "找不到這筆代班申請";
       if (onFailure) onFailure(j.error, j.error === '系統忙線，請再試一次');
       if (edit) return await reconcileQuick(edit, j.error, false);
@@ -654,7 +676,7 @@ function readPublicCache() {
     return clean;
   } catch (e) { return null }
 }
-function wipePrivate() { ["storeBoard", "cleaningAlerts", "title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "memberMenu", "notes", "events", "log", "logToggle", "covers", "openShiftList", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["storeBoard", "cleaningAlerts", "sheetWarnings", "title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "memberMenu", "notes", "events", "log", "logToggle", "covers", "openShiftList", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
   if (tour) endTour(false);
   manualTourScope = '';
@@ -681,9 +703,10 @@ function withholdNewActions() {
 }
 function apply(j, fromCache = false) {
   if (tour) endTour(false); // 確認的新狀態（含權限異動）取代當前示範。
+  if (!fromCache) verificationPending = false;
   waitingForApproval = j.need === 'wait';
   const released = !fromCache && j.me === me && Array.isArray(j.openShifts)
-    ? j.openShifts.find(slot => confirmedState?.roster?.[slot?.k] === me && !j.roster?.[slot.k]) : null;
+    ? j.openShifts.find(slot => confirmedState && isMyShift(slot?.k, confirmedState) && !j.roster?.[slot.k]) : null;
   const identityChanged = j.need || (me && (j.me !== me || j.wishScope !== confirmedState?.wishScope));
   const adminSheet = view && ['members', 'fixname', 'role', 'log', 'addEvent', 'addNote', 'boardManage', 'del'].includes(view.t);
   const lostAccess = view && S && ((S.admin && !j.admin && adminSheet) ||
@@ -721,7 +744,7 @@ function apply(j, fromCache = false) {
   try { localStorage.setItem("dutyState", JSON.stringify(publicCache(j))) } catch (e) { }
   if (!ym) {
     const current = todayStr().slice(0, 7);
-    const months = scheduledMonths(S.roster).concat(hasStoreOps() ? Object.keys(S.storeOps) : []).sort();
+    const months = scheduledMonths(S.roster);
     ym = months.find(month => month >= current) || months[months.length - 1] || current;
   }
   if (!followSharedLink()) render();
@@ -733,12 +756,12 @@ function apply(j, fromCache = false) {
 function row(cls, kids, onTap) { const r = el(onTap ? "button" : "div", "row" + (cls ? " " + cls : "")); kids.forEach(k => k && r.append(k)); if (onTap) r.onclick = onTap; return r }
 function main(title, sub) { const m = el("div", "main"); m.append(el("b", null, title)); if (sub) m.append(el("span", null, sub)); return m }
 function dateBox(k) { const x = el("div", "date"); x.append(el("b", null, String(parts(k).d)), el("small", null, wk(k))); return x }
-function shiftRow(k, right, onTap) { const p = parts(k), who = roster()[k] || "沒排人"; return row("", [dateBox(k), shiftIcon(p.s), main(who + (who === me ? "（我）" : ""), full(k, true) + " · " + hours(k)), right], onTap) }
+function shiftRow(k, right, onTap) { const p = parts(k), who = shiftOwner(k) || "沒排人"; return row("", [dateBox(k), shiftIcon(p.s), main(who + (isMyShift(k) ? "（我）" : ""), full(k, true) + " · " + hours(k)), right], onTap) }
 function pair(r) { const g = el("div", "pair"), side = (n, k) => { const x = el("div"); x.append(el("b", null, n), el("span", null, full(k, r.a.slice(0, 4) !== r.b.slice(0, 4)))); return x }; g.append(side(r.from, r.a), el("i", null, "⇄"), side(r.to, r.b)); return g }
 function swapSummary(r) {
   if (r.b) return pair(r);
-  return main(r.from + " 想用 " + full(r.a) + " 跟" + (r.to === me ? "你" : r.to) + "換班",
-    r.state === "wait" && r.from === me ? "等 " + r.to + " 挑班" : "");
+  return main(r.from + " 想用 " + full(r.a) + " 跟" + (myParty(r, 'to') ? "你" : r.to) + "換班",
+    r.state === "wait" && myParty(r, 'from') ? "等 " + r.to + " 挑班" : "");
 }
 function appendSwapNote(parent, r) {
   if (r.note) parent.append(el("p", "swap-note", r.note)); // view 只將附言回給換班雙方與澤君
@@ -757,7 +780,7 @@ function recordShareButton(type, id) {
     if (!S || document.body.classList.contains("stale")) return;
     const record = (S[key] || []).find(x => x.id === id);
     if (!record) return;
-    if (type === "swap") return record.from === me && record.state === "wait" ? record : null;
+    if (type === "swap") return myParty(record, 'from') && record.state === "wait" ? record : null;
     const allowed = type === "poll" || type === "order" ? record.manage : S.admin;
     return allowed ? record : null;
   };
@@ -859,6 +882,14 @@ function hasStoreOps(state = S) {
     state.storeOps && typeof state.storeOps === 'object' && !Array.isArray(state.storeOps));
 }
 function storeMonth(month = ym) { return hasStoreOps() ? S.storeOps[month] || {} : {} }
+function storeRevision(month) { return S.storeMonthRevisions?.[month] ?? storeMonth(month).rev ?? 0 }
+function hasMonthStoreData(month = ym, state = S) {
+  if (!hasStoreOps(state)) return false;
+  const data = state.storeOps[month] || {}, n = data.notices || {};
+  return ['cleaning','rules','birthdays','rotations'].some(k => data[k]?.length) ||
+    n.leaveDays != null || ['hours','notes','avoidWeekdays'].some(k => n[k]?.length) ||
+    (state.events || []).some(e => e.rosterMonth === month);
+}
 function cleaningAreas(month = ym) { return storeMonth(month).cleaning || [] }
 function myCleaning(area) { return (area.assignees || []).filter(person => person.name === me) }
 function personalAreas(month = ym) {
@@ -884,7 +915,7 @@ function revealCleaning() {
 }
 function appendCleaningLine(host) {
   const existing = host.querySelector('.my-cleaning');
-  if (!hasStoreOps()) { existing?.remove(); return }
+  if (!hasMonthStoreData()) { existing?.remove(); return }
   const names = personalAreas();
   const assignment = names.join('、') || (cleaningAreas().length ? '本月未分配' : '尚未公布');
   if (existing) { existing.querySelector('b').textContent = assignment; return }
@@ -1100,9 +1131,9 @@ function mountDutyDisclosure(toggle, body, build) {
 
 function renderDutyRules(host, today) {
   const old = $('dutyRulesToggle'), oldBody = $('dutyRulesBody');
-  if (!hasStoreOps()) { old?.remove(); oldBody?.remove(); return }
+  if (!hasMonthStoreData()) { old?.remove(); oldBody?.remove(); return }
   const data = storeMonth(), currentMonth = today.slice(0,7), otherMonth = ym !== currentMonth;
-  const shift = ['am','pm'].find(s => roster()[dkey(today,s)] === me);
+  const shift = ['am','pm'].find(s => isMyShift(dkey(today,s)));
   const todayData = otherMonth ? storeMonth(currentMonth) : data;
   const hours = todayData.notices?.hours || [], monthRules = data.rules || [];
   // 翻到其他月份仍可看該月完整條文；「今天」只採用台北今天的班與當月規定。
@@ -1155,6 +1186,10 @@ function drawCleaningList(body) {
         const d = taipeiDate(last.at);
         line.append(el('small','',[last.by,Number(d.slice(5,7))+'/'+Number(d.slice(8)),'提醒過'].join(' ') + (last.handledAt ? '・已處理' : '')));
       }
+      if (area.canRemind === false || !area.assignees?.length) {
+        line.append(el('small', '', '待排班人員指定已核准的負責人'));
+        section.append(line); body.append(section); continue;
+      }
       const already = reminders.some(r=>r.by === me && taipeiDate(r.at) === todayStr());
       const btn = act(already ? '今天已提醒' : '提醒要再整理',()=>open({t:'storePrompt',month:ym,areaId:area.id}));
       btn.disabled = already; btn.setAttribute('aria-label',area.name+'，'+btn.textContent);
@@ -1187,6 +1222,12 @@ function renderStoreBoard() {
   host.replaceChildren(); host.hidden = !hasStoreOps();
   if (host.hidden || boardMonth !== ym) { expandedStore.clear(); boardMonth = ym }
   if (host.hidden) return;
+  if (!hasMonthStoreData()) {
+    if (!canImportRoster()) { host.hidden = true; return }
+    host.append(row('link', [icon('cal','s'), main('上傳這個月的 Excel，清潔區域和值班須知會一起帶進來'), chev()],
+      () => open(rosterRetry || {t:'rosterImport', browsingMonth:ym})));
+    return;
+  }
   const data = storeMonth(), own = personalAreas(), notices = data.notices || {};
   const leaveDays = notices.leaveDays != null ? '本月可排休 '+notices.leaveDays+' 天' : '尚未填寫排休天數';
   const summaries = {cleaning:cleaningAreas().length+' 個區域'+(own.length?'｜你負責：'+own.join('、'):''),
@@ -1205,7 +1246,7 @@ function renderStoreBoard() {
       body.append(main(leaveDays,(notices.avoidWeekdays || []).length ? weekLabel(notices.avoidWeekdays)+'請不要排休。' : '尚未指定避排日期。'));
     }
     if (S.editor) {
-      const edit = act('編輯',()=>open({t:'storeEdit',key,month:ym,rev:data.rev || 0}));
+      const edit = act('編輯',()=>open({t:'storeEdit',key,month:ym,rev:storeRevision(ym)}));
       edit.classList.add('store-edit'); edit.setAttribute('aria-label','編輯'+title);
       body.prepend(edit);
     }
@@ -1238,6 +1279,9 @@ function drawStoreSheet(sb, v, head) {
   if (v.t === 'storePrompt') {
     const area = cleaningAreas(v.month).find(a=>a.id===v.areaId);
     if (!area || !Array.isArray(S.cleaningReminders)) { close(); return }
+    if (area.canRemind === false || !area.assignees?.length) {
+      head(area.name+'尚未分配', '請排班人員先指定已核准的負責人。'); return;
+    }
     head('提醒要再整理',area.name+'的負責人下次打開班表時會看到這則提醒。');
     const yes = el('button','btn','確認提醒'), cancel = el('button','btn gray','取消');
     yes.onclick = async () => {
@@ -1253,7 +1297,7 @@ function drawStoreSheet(sb, v, head) {
     head('編輯本月行程',monthTitle(v.month));
     const list=el('div','group');
     for (const [key,title] of Object.entries(datesTitles)) list.append(row('link',[main(title),chev()],
-      ()=>open({...v,key,rev:storeMonth(v.month).rev || 0})));
+      ()=>open({...v,key,rev:storeRevision(v.month)})));
     sb.append(list); return;
   }
   head('編輯'+(storeTitles[v.key] || datesTitles[v.key]),monthTitle(v.month));
@@ -1298,15 +1342,15 @@ function drawStoreSheet(sb, v, head) {
       }
       const name=control(group,'行程名稱',entry.name); name.required=true;
       const mark=el('select');
-      for (const [val,title] of [['','原表無標色'],['red','紅字'],['blue','藍字']]) {
+      for (const [val,title] of [['default','原表無標色'],['red','紅字'],['blue','藍字']]) {
         const option=el('option','',title); option.value=val; mark.append(option);
       }
-      const otherColor=entry.color && !['blue','red'].includes(entry.color);
+      const otherColor=entry.color && !['blue','red','default'].includes(entry.color);
       if (otherColor) { const opt=el('option','','保留原表字色'); opt.value=entry.color; mark.append(opt) }
-      mark.value=entry.color || ''; group.append(field('原表字色',mark));
+      mark.value=entry.color || 'default'; group.append(field('原表字色',mark));
       const starred=el('select'); for (const val of ['無','有']) starred.append(el('option','',val));
       starred.value=entry.starred ? '有' : '無'; group.append(field('原表星號',starred));
-      return ()=>({...(entry.id?{id:entry.id}:{}),date:date.value,name:name.value.trim(),color:mark.value,starred:starred.value==='有'});
+      return ()=>({...(entry.id?{id:entry.id}:{}),date:date.value,name:name.value.trim(),color:mark.value || 'default',starred:starred.value==='有'});
     });
     readGroups=()=>({[v.key]:values()});
   } else if (v.key === 'cleaning') {
@@ -1362,11 +1406,19 @@ function drawStoreSheet(sb, v, head) {
     try { groups=readGroups() } catch (err) { error.textContent=err.message; return }
     submit.disabled=true;
     await api('editStoreOps',{month:v.month,rev:v.rev,groups},null,
-      message=>{ error.textContent=message; },()=>{if (view===v) close(); toast('已儲存')});
+      message=>{ error.textContent=draftMessage(message); },()=>{if (view===v) close(); toast('已儲存')});
     submit.disabled=false;
   };
 }
 
+function draftMessage(reason) {
+  let changed;
+  if (/找不到|已刪除|已移除/.test(reason)) changed = '這筆資料已經找不到了。';
+  else if (/店務資料已變更/.test(reason)) changed = '這個月的店務資料已變更。';
+  else if (/剛被.*更新|已經更新|已變更/.test(reason)) changed = '已有同事改過這筆內容。';
+  else return reason;
+  return changed + '剛填的內容還在。可以先複製文字，再關閉表單查看最新資料。';
+}
 function renderBoard(today) {
   renderStoreBoard();
   const notes = (S.notes || []).slice().reverse().sort((a,b) => Number(!!b.pin) - Number(!!a.pin) || noticeStamp(b).localeCompare(noticeStamp(a)));
@@ -1397,7 +1449,7 @@ function renderBoard(today) {
   $('addNoteBtn').hidden = $('addEventBtn').hidden = !S.admin;
   const datesEdit = $('editStoreDates');
   datesEdit.hidden = !hasStoreOps() || !S.editor;
-  datesEdit.onclick = () => open({t:'storeEdit',key:'dates',month:ym,rev:storeMonth().rev || 0});
+  datesEdit.onclick = () => open({t:'storeEdit',key:'dates',month:ym,rev:storeRevision(ym)});
   $('addNoteBtn').onclick = () => open({t:'addNote'});
   $('addEventBtn').onclick = () => open({t:'addEvent'});
 }
@@ -1473,7 +1525,7 @@ function renderOpenShifts() {
   section.hidden = !list.childElementCount;
 }
 function openShiftRow(k, slot) {
-  const claimedElsewhere = roster()[other(k)] === me;
+  const claimedElsewhere = isMyShift(other(k));
   const claim = act('我來值', () => open({t:'claimShift', k, rev:slot.rev}));
   claim.classList.add('claim-shift');
   claim.disabled = claimedElsewhere;
@@ -1493,7 +1545,7 @@ function drawVacancyConfirm(sb, v, head) {
     head(message, owner ? full(k) + ' 由' + owner + '值班' : full(k));
     return;
   }
-  const clash = !remove && roster()[other(k)] === me;
+  const clash = !remove && isMyShift(other(k));
   const count = S.reqs.filter(r => r.state === 'wait' && (now() - r.at < LIMIT * DAY || (r.b && now() - r.at === LIMIT * DAY)) && (r.a === k || r.b === k) &&
     !shiftEnded(r.a) && (!r.b || !shiftEnded(r.b))).length +
     S.covers.filter(c => c.state === 'open' && c.k === k && now() - c.at <= LIMIT * DAY).length;
@@ -1519,7 +1571,7 @@ function drawVacancyConfirm(sb, v, head) {
 function shiftEditor(ds, v) {
   const fields = el('div', 'shift-editor'), R = roster();
   for (const shift of ['am', 'pm']) {
-    const k = dkey(ds, shift), current = R[k] || '', otherPerson = R[other(k)];
+    const k = dkey(ds, shift), current = R[k] || '', otherPerson = shiftOwner(other(k));
     const revision = (S.rosterRev || {})[k] || 0;
     const names = shiftCandidates(k).slice();
     if (current && !names.includes(current)) names.unshift(current);
@@ -1580,15 +1632,15 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
       }
       continue;
     }
-    const mine = R[k] === me, person = el("div", "shift-person");
+    const mine = isMyShift(k), person = el("div", "shift-person");
     const who = el("div", "who" + (mine ? " me" : ""));
-    who.append(el("b", null, R[k] + (mine ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
+    who.append(el("b", null, shiftOwner(k) + (mine ? "（我）" : "")), el("span", null, sName(s) + " " + hours(k)));
     person.append(shiftIcon(s), who);
     const actions = el("div", "shift-actions");
     if (shiftEnded(k)) actions.append(el("span", "status", "已結束"));
     else if (waiting(k)) actions.append(el("span", "status wait", pendingShiftLabel(k)));
     else if (mine) actions.append(...ownShiftButtons(k));
-    else if (mk.some(m => ok(m, k))) actions.append(act("跟他換", () => open({ t: "offer", k, to: R[k] })));
+    else if (mk.some(m => ok(m, k))) actions.append(act("跟他換", () => open({ t: "offer", k, to: shiftOwner(k) })));
     const line = row("shiftrow day-shift", [person, actions.children.length ? actions : null]);
     line.dataset.dayShift = s; line.tabIndex = -1; out.push(line);
   }
@@ -1618,7 +1670,7 @@ function setTab(t, refreshContent = false) {
 function renderTabs() {
   const defs = [["roster", "班表", "cal"], ["board", "公布欄", "board"], ["community", "投票區", "poll"], ["wish", "許願池", "wish"]]; if (S.admin || canImportRoster()) defs.push(["admin", "管理", "admin"]);
   if (!defs.some(d => d[0] === tab)) tab = "roster";
-  const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length, admin: (S.pending || []).length };
+  const badge = { roster: S.reqs.filter(r => r.state === "wait" && myParty(r, 'to')).length, admin: (S.pending || []).length };
   badge.community = (S.polls || []).filter(x => !x.closed && !x.voted).length + (S.orders || []).filter(x => !x.closed && !x.ordered).length;
   const t = $("tabs"); t.replaceChildren();
   defs.forEach(([id, name, ic]) => {
@@ -2032,7 +2084,7 @@ function calendarEventNote(cell, names, past) {
 
 function calendarDay(ds, holiday, R, today, eventNames) {
   const ka = dkey(ds, 'am'), kp = dkey(ds, 'pm');
-  const ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp;
+  const ma = isMyShift(ka), mp = isMyShift(kp), mine = ma || mp;
   const w = (ma && waiting(ka)) || (mp && waiting(kp));
   const c = el('button', 'dc' + (mine ? ' me' : '') + (ds === today ? ' today' : '') + (ds === selDay ? ' sel' : '') + (dateOf(ka).getDay() === 0 ? ' hol' : ''));
   const month = Number(ds.slice(5, 7)), day = Number(ds.slice(8));
@@ -2054,17 +2106,17 @@ function calendarDay(ds, holiday, R, today, eventNames) {
   }
   const nm = el('span', 'nms');
   for (const [shift, k] of [['am', ka], ['pm', kp]]) {
-    const x = el('span', 'nm' + (R[k] === me ? ' mine' : ''));
+    const x = el('span', 'nm' + (isMyShift(k) ? ' mine' : ''));
     const vacant = availableShift(k);
     if (vacant) x.classList.add('open-shift-mark');
-    x.append(shiftIcon(shift), el('span', 'fn', R[k] || (vacant ? '待認領' : '—')), el('span', 'sn', vacant ? '待認領' : shortName(R[k])));
-    if (R[k] === me && waiting(k)) x.classList.add('wait');
+    x.append(shiftIcon(shift), el('span', 'fn', shiftOwner(k) || (vacant ? '待認領' : '—')), el('span', 'sn', vacant ? '待認領' : shortName(shiftOwner(k))));
+    if (isMyShift(k) && waiting(k)) x.classList.add('wait');
     nm.append(x);
   }
   c.append(nm);
   if (eventNames?.length) calendarEventNote(c, eventNames, ds < today);
   c.setAttribute('data-date', ds);
-  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (R[ka] || (availableShift(ka) ? '待認領' : '無')) + '，晚班 ' + (R[kp] || (availableShift(kp) ? '待認領' : '無')) + (eventNames?.length ? '，活動：' + eventNames.join('、') : '') + (holiday ? '，' + festivalName(holiday, true) : ''));
+  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (shiftOwner(ka) || (availableShift(ka) ? '待認領' : '無')) + '，晚班 ' + (shiftOwner(kp) || (availableShift(kp) ? '待認領' : '無')) + (eventNames?.length ? '，活動：' + eventNames.join('、') : '') + (holiday ? '，' + festivalName(holiday, true) : ''));
   const birthdays = peopleOnDate('birthdays',ds);
   if (birthdays.length) {
     number.append(icon('cake','birthday-cake'));
@@ -2243,11 +2295,15 @@ function render() {
   if (!S) return;
   renderTabs();
   renderMonthNav();
-  const R = roster(), monthKeys = rosterKeys().filter(k => k.slice(0, 7) === ym), mk = monthKeys.filter(k => R[k] === me), today = todayStr(), mo = +ym.slice(5), y = +ym.slice(0, 4), firstDay = dateOf(ym + '-01');
+  const R = roster(), monthKeys = rosterKeys().filter(k => k.slice(0, 7) === ym), mk = monthKeys.filter(k => isMyShift(k)), today = todayStr(), mo = +ym.slice(5), y = +ym.slice(0, 4), firstDay = dateOf(ym + '-01');
   const hasRoster = !!monthKeys.length || (hasOpenShifts() && S.openShifts.some(slot => slot?.k?.startsWith(ym + '-') && availableShift(slot.k)));
   const monthEnd = new Date(firstDay); monthEnd.setMonth(monthEnd.getMonth() + 1, 0);
   const nDays = monthEnd.getDate();
   $("title").textContent = y + " 年 " + mo + " 月"; $("sub").textContent = me + "・這個月 " + mk.length + " 班" + (hasRoster ? "" : "・尚未排班");
+  const warnings = $('sheetWarnings');
+  warnings.replaceChildren();
+  warnings.hidden = !(S.editor && S.sheetWarnings?.length);
+  if (!warnings.hidden) rosterNotes(warnings, '班表有幾處需要核對', S.sheetWarnings);
   const emptyImport = $('emptyMonthImport');
   emptyImport.hidden = hasRoster || !canImportRoster();
   emptyImport.textContent = rosterRetry ? '查看上次操作結果' : '匯入班表';
@@ -2267,7 +2323,7 @@ function render() {
   }
 
   // 有人想跟你換班
-  const inbox = $("inbox"); inbox.replaceChildren(); const inc = S.reqs.filter(r => r.state === "wait" && r.to === me); $("inboxSec").hidden = !inc.length;
+  const inbox = $("inbox"); inbox.replaceChildren(); const inc = S.reqs.filter(r => r.state === "wait" && myParty(r, 'to')); $("inboxSec").hidden = !inc.length;
   inc.forEach(r => {
     const card = el("div", "card"), buttons = el("div", "btns");
     card.append(swapSummary(r)); appendSwapNote(card, r);
@@ -2284,7 +2340,7 @@ function render() {
   renderCleaningAlerts();
 
   // 有人在找代班
-  const cv = $("covers"); cv.replaceChildren(); const openC = S.covers.filter(c => c.state === "open" && c.from !== me && R[c.k] === c.from && !shiftEnded(c.k)); $("coverSec").hidden = !openC.length;
+  const cv = $("covers"); cv.replaceChildren(); const openC = S.covers.filter(c => c.state === "open" && !myParty(c, 'from') && recordOwnerMatches(c.k, c.from) && !shiftEnded(c.k)); $("coverSec").hidden = !openC.length;
   openC.forEach(c => { const can = canCover(me, c.k); cv.append(shiftRow(c.k, can ? act("我可以", () => open({ t: "take", c })) : el("span", "status", "你同天有班"))) });
 
   renderOpenShifts();
@@ -2301,16 +2357,16 @@ function render() {
 
   // 換班紀錄
   const log = $("log"); log.replaceChildren(); const inM = k => k.slice(0, 7) === ym;
-  const hist = S.reqs.filter(r => (inM(r.a) || (r.b && inM(r.b))) && (S.editor || r.from === me || r.to === me)).reverse();
-  const chist = S.covers.filter(c => inM(c.k) && (S.editor || c.from === me || c.by === me)).reverse();
+  const hist = S.reqs.filter(r => (inM(r.a) || (r.b && inM(r.b))) && (S.editor || myParty(r, 'from') || myParty(r, 'to'))).reverse();
+  const chist = S.covers.filter(c => inM(c.k) && (S.editor || myParty(c, 'from') || myParty(c, 'by'))).reverse();
   $("logSecMine").hidden = !hist.length && !chist.length;
   { const n = hist.length + chist.length, wn = hist.filter(r => r.state === "wait").length + chist.filter(c => c.state === "open").length, hb = $("logToggle");   // 可收合：預設收起，標題列顯示幾筆、幾筆還在等
     hb.replaceChildren(el("span", null, "換班紀錄"), el("small", null, n + " 筆" + (wn ? "・" + wn + " 筆等待中" : "")), chev()); hb.className = "fold" + (histOpen ? " on" : ""); hb.setAttribute("aria-expanded", histOpen ? "true" : "false");
     hb.onclick = () => { histOpen = !histOpen; render() }; log.hidden = !histOpen }
-  chist.forEach(c => log.append(row("", [main(c.from + " 找代班", full(c.k) + (c.by ? "，" + c.by + " 接手" : "")), c.state === "open" && c.from === me ? act("撤回", () => api("unpost", { id: c.id }), true) : el("span", "status " + (c.state === "taken" ? "ok" : c.state === "open" ? "wait" : "expired"), shiftRecordStatus(c))])));
+  chist.forEach(c => log.append(row("", [main(c.from + " 找代班", full(c.k) + (c.by ? "，" + c.by + " 接手" : "")), c.state === "open" && myParty(c, 'from') ? act("撤回", () => api("unpost", { id: c.id }), true) : el("span", "status " + (c.state === "taken" ? "ok" : c.state === "open" ? "wait" : "expired"), shiftRecordStatus(c))])));
   hist.forEach(r => {
     const m = el("div", "main"); m.append(swapSummary(r)); appendSwapNote(m, r);
-    const pending = r.state === "wait" && r.from === me;
+    const pending = r.state === "wait" && myParty(r, 'from');
     const status = el("span", "status " + r.state, shiftRecordStatus(r));
     log.append(row("swap-history", [m, pending ? recordShareButton("swap", r.id) : null, pending ? act("撤回", () => api("withdraw", { id: r.id }), true) : status]));
   });
@@ -2430,10 +2486,10 @@ function drawSheet() {
     sb.append(shiftEditor(v.ds, v));
   } else if (v.t === "pick") { head("想找誰換班", "你的班：" + full(v.k));
     const candidates = new Map(), group = el("div", "group");
-    const others = rosterKeys().filter(k => R[k] !== me);
-    if (R[v.k] === me) others.filter(k => ok(v.k, k)).forEach(k => {
-      if (!candidates.has(R[k])) candidates.set(R[k], []);
-      candidates.get(R[k]).push(k);
+    const others = rosterKeys().filter(k => !isMyShift(k));
+    if (isMyShift(v.k)) others.filter(k => ok(v.k, k)).forEach(k => {
+      if (!candidates.has(shiftOwner(k))) candidates.set(shiftOwner(k), []);
+      candidates.get(shiftOwner(k)).push(k);
     });
     candidates.forEach((keys, to) => {
       const months = [...new Set(keys.map(k => k.slice(0, 7)))];
@@ -2445,11 +2501,11 @@ function drawSheet() {
     const colleagues = el("section", "pick-group pick-colleagues");
     colleagues.append(group);
     sb.append(colleagues);
-  } else if (v.t === "offer") { if (!v.to) v.to = R[v.k]; head("拿哪一班跟他換", "想要 " + R[v.k] + " 的 " + full(v.k));
-    const g = el("div", "group"), list = R[v.k] === v.to ? myKeys().filter(m => ok(m, v.k)) : []; if (!list.length) g.append(el("div", "empty", noSwapReason(v.k, myKeys(), v.to)));
+  } else if (v.t === "offer") { if (!v.to) v.to = shiftOwner(v.k); head("拿哪一班跟他換", "想要 " + shiftOwner(v.k) + " 的 " + full(v.k));
+    const g = el("div", "group"), list = shiftOwner(v.k) === v.to ? myKeys().filter(m => ok(m, v.k)) : []; if (!list.length) g.append(el("div", "empty", noSwapReason(v.k, myKeys(), v.to)));
     list.forEach(m => g.append(shiftRow(m, chev(), () => open({ t: "confirm", a: m, b: v.k, to: v.to })))); sb.append(g);
   } else if (v.t === "confirm") {
-    const to = v.to || (v.to = R[v.b]);
+    const to = v.to || (v.to = shiftOwner(v.b));
     let note;
     if (v.b) {
       head("送出換班申請", to + " 同意後，班表會自動更新");
@@ -2470,7 +2526,7 @@ function drawSheet() {
     const g = el("div", "group"); g.append(shiftRow(v.k)); sb.append(g);
     const b = el("button", "btn", "送出"); b.onclick = () => send("post", { k: v.k }, "已送出"); sb.append(b);
   } else if (v.t === "take") {
-    if (R[v.c.k] !== v.c.from || shiftEnded(v.c.k) || !canCover(me, v.c.k) || !S.covers.some(c => c.id === v.c.id && c.state === "open")) { head("無法接班", "這一班已結束、換人或同天有其他班。"); return }
+    if (!recordOwnerMatches(v.c.k, v.c.from) || shiftEnded(v.c.k) || !canCover(me, v.c.k) || !S.covers.some(c => c.id === v.c.id && c.state === "open")) { head("無法接班", "這一班已結束、換人或同天有其他班。"); return }
     head("接下這一班", "確定後 " + v.c.from + " 的這班就改成你值");
     const g = el("div", "group"); g.append(shiftRow(v.c.k)); sb.append(g);
     const b = el("button", "btn", "確定接班"); b.onclick = () => send("take", { id: v.c.id }, "已接班"); sb.append(b);
@@ -2517,7 +2573,7 @@ function drawSheet() {
     const b = el("button", "btn", n ? "儲存修改" : "發布");
     b.onclick = () => {
       if (!ti.value.trim()) { $("ss").textContent = "請填標題"; ti.focus(); return }
-      return send(n ? "editNote" : "addNote", {id:n?.id, before:n || undefined, title:ti.value, body:bo.value, pin:pin.checked}, n ? "公告已更新" : "公告已發布");
+      return send(n ? "editNote" : "addNote", {id:n?.id, before:n || undefined, ...(Number.isInteger(n?.rev) ? {rev:n.rev} : {}), title:ti.value, body:bo.value, pin:pin.checked}, n ? "公告已更新" : "公告已發布");
     };
     sb.append(field("標題", ti), field("內容", bo), pl, b);
   } else if (v.t === "addEvent") {
@@ -2538,7 +2594,7 @@ function drawSheet() {
       if (mp.value.trim() && (!/^https:\/\//i.test(mp.value.trim()) || (mp.validity && !mp.validity.valid))) {
         $("ss").textContent = "地圖連結請使用 https:// 開頭的完整網址"; mp.focus(); return;
       }
-      return send(e ? "editEvent" : "addEvent", {id:e?.id, before:e || undefined, date:da.value, time:tm.value, name:na.value, place:pl.value, map:mp.value.trim().replace(/^https:/i, 'https:'), desc:de.value}, e ? "活動已更新" : "活動已新增");
+      return send(e ? "editEvent" : "addEvent", {id:e?.id, before:e || undefined, ...(Number.isInteger(e?.rev) ? {rev:e.rev} : {}), date:da.value, time:tm.value, name:na.value, place:pl.value, map:mp.value.trim().replace(/^https:/i, 'https:'), desc:de.value}, e ? "活動已更新" : "活動已新增");
     };
     sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
   } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
@@ -2951,11 +3007,12 @@ function scheduledMonths(source = confirmedState?.roster) {
   if (hasOpenShifts()) for (const slot of S.openShifts) {
     if (shareShift(slot?.k) && availableShift(slot.k)) months.push(slot.k.slice(0,7));
   }
+  if (hasStoreOps()) months.push(...Object.keys(S.storeOps));
   return Array.from(new Set(months)).sort();
 }
 function monthTitle(month) { return month.slice(0, 4) + ' 年 ' + Number(month.slice(5)) + ' 月' }
 
-async function previewMonth(v, month) {
+async function previewMonth(v, month, changed = false) {
   if (view !== v || !canManageMonths()) return;
   const requestId = Symbol();
   Object.assign(v, { month, requestId, preview: null, confirming: false, loading: !!month, error: '' });
@@ -2965,7 +3022,10 @@ async function previewMonth(v, month) {
   await api('previewDeleteMonth', { month }, null, reason => { error = reason }, (_, state) => { preview = state.deletePreview });
   if (view !== v || v.requestId !== requestId || !canManageMonths()) return;
   v.loading = false;
-  if (preview?.month === month && preview.count > 0) v.preview = preview;
+  if (preview?.month === month && (preview.count > 0 || preview.store?.confirmStoreStamp)) {
+    v.preview = preview;
+    if (changed) v.error = '剛才有資料變更，請重新核對班次與店務筆數後再確認刪除。';
+  }
   else v.error = error || '這個月已沒有班表，請重新選擇月份。';
   rosterRedraw(v);
 }
@@ -2977,6 +3037,7 @@ function drawMonthSheet(sb, v, head) {
     if (rosterRetry === v) rosterRetry = null;
     const result = v.result;
     head('已' + action + monthTitle(result.month) + '班表', '本次' + action + ' ' + result.count + ' 班。');
+    showSkippedStore(sb, result);
     rosterNotes(sb, '保留目前安排的班次', result.skipped.map(k => rosterDate(k) + '・' +
       (roster()[k] || '保留同日另一班的安排')));
     sb.append(communityButton('查看班表', () => showRosterMonth(result.month)));
@@ -2998,18 +3059,38 @@ function drawMonthSheet(sb, v, head) {
     return;
   }
   const preview = v.preview;
+  const store = preview?.store;
+  // 新版要求核對同一次預覽。資料不齊時請重新預覽，不能送出刪除。
+  const countValid = n => Number.isSafeInteger(n) && n >= 0;
+  if (store && !(preview.stamp && store.confirmStoreStamp === preview.stamp &&
+      [store.eventsRemoved,store.eventsUnlinked,store.cleaningReminders].every(countValid) &&
+      store.groupCounts && ['birthdays','rotations','rules','notices','cleaning'].every(k => countValid(store.groupCounts[k])))) {
+    head('請重新核對刪除範圍', '這次沒有收到完整的店務筆數。');
+    sb.append(communityButton('重新查看刪除影響', () => previewMonth(v, v.month))); return;
+  }
   const summary = preview ? '這個月有 ' + preview.count + ' 班，' + preview.pending + ' 筆進行中的換班／找代班會一起取消。' : '';
   if (v.confirming && preview) {
     head('確定刪除' + monthTitle(v.month) + '班表？', summary);
+    if (S.activeShiftOwners || hasStoreOps() || store) {
+      const counts = Object.entries(store?.groupCounts || {}).filter(([,n]) => n > 0);
+      const total = counts.reduce((sum,[,n]) => sum+n, 0);
+      rosterNotes(sb, '這次會一起處理', [
+        '移除班次 '+preview.count+' 班，取消進行中的換班與找代班 '+preview.pending+' 筆',
+        '移除當月店務資料 '+total+' 筆'+(counts.length ? '（'+counts.map(([k,n]) => storeImportLabels[k]+' '+n+' 筆').join('、')+'）' : ''),
+        '移除由匯入新增的課程與會議 '+(store?.eventsRemoved || 0)+' 場',
+        '保留手動建立的活動、解除匯入來源 '+(store?.eventsUnlinked || 0)+' 場',
+        '移除清潔提醒 '+(store?.cleaningReminders || 0)+' 筆'
+      ]);
+    }
     sb.append(el('p', 'foot', '已完成的紀錄會保留。剛刪除的班次可以從管理頁還原。'),
       communityButton('刪除 ' + monthTitle(v.month) + '班表', () =>
-        submitRoster(v, { month: v.month, stamp: preview.stamp, op: opId() }), 'red'),
+        submitRoster(v, { month: v.month, stamp: preview.stamp, ...(store ? {confirmStoreStamp:store.confirmStoreStamp} : {}), op: opId() }), 'red'),
       textLink('返回選擇月份', () => previewMonth(v, v.month)));
     return;
   }
   head('刪除某個月的班表');
   const months = scheduledMonths();
-  if (!months.length) { sb.append(el('p', 'foot', '目前沒有可刪除的班表。')); return }
+  if (!months.length) { sb.append(el('p', 'foot', v.error || '目前沒有可刪除的班表。')); return }
   const options = months.map(m => [m, monthTitle(m)]);
   if (!months.includes(v.month)) options.unshift(['', '請選擇月份']);
   sb.append(rosterSelect('要刪除的月份', 'rosterDeleteMonth', options, months.includes(v.month) ? v.month : '', m => previewMonth(v, m)));
@@ -3052,6 +3133,27 @@ function rosterNotes(parent, title, lines) {
   parent.append(section);
 }
 
+function showSkippedStore(host, result) {
+  if (!result.storeSkipped?.length) return;
+  const notices = {leaveDays:'可排休天數',avoidWeekdays:'避排星期',hours:'值班時間',notes:'其他注意事項'};
+  const lines = result.storeSkipped.map(item => {
+    const [kind,key,...tail] = item.split(':'), id = tail.join(':');
+    if (kind === 'event') {
+      const e = S.events?.find(e => e.id === key);
+      return '課程與會議・'+(e ? e.date+' '+e.name : '編號 '+key);
+    }
+    if (kind === 'reminder') {
+      const reminder = S.cleaningReminders?.find(r => r.id === key);
+      return '清潔提醒・'+(reminder ? taipeiDate(reminder.at)+' '+reminder.by : '編號 '+key);
+    }
+    if (kind !== 'store') return item;
+    const label = storeImportLabels[key] || key;
+    const area = key === 'cleaning' && cleaningAreas(result.month).find(a => a.id === id);
+    return [label, area?.name || (key === 'notices' && notices[id]) || id].filter(Boolean).join('・');
+  });
+  rosterNotes(host, '以下店務已變更，這次略過', lines);
+}
+
 function rosterRedraw(v) {
   if (view !== v) return;
   const sb = $('sb'), pos = sb.scrollTop, id = document.activeElement && document.activeElement.id;
@@ -3062,6 +3164,7 @@ function rosterRedraw(v) {
 }
 
 function rosterMonth(v, month) {
+  if (v.needsStoreReview) { v.base = confirmedState; v.needsStoreReview = false }
   v.month = month;
   v.parsed = RosterImport.parse(v.rows, month);
   v.storeDraft = hasStoreOps() ? RosterImport.storeDraft(v.storeExtra, v.base, month) : null;
@@ -3127,6 +3230,7 @@ function drawRosterSheet(sb, v, head) {
     if (rosterRetry === v) rosterRetry = null;
     head('已' + action + ' ' + Number(result.month.slice(5)) + ' 月班表', '這次' + action + '了 ' + result.count + ' 班。');
     if (v.attempt?.storePatch) sb.append(el('p', '', '已更新' + Object.keys(v.attempt.storePatch.groups).map(k => storeImportLabels[k]).join('、') + '。'));
+    showSkippedStore(sb, result);
     rosterNotes(sb, '保留現況的班次', (result.skipped || []).map(rosterDate));
     sb.append(communityButton('查看 ' + Number(result.month.slice(5)) + ' 月班表', () => {
       ym = result.month; selDay = ''; setTab('roster'); close();
@@ -3172,6 +3276,10 @@ function drawRosterSheet(sb, v, head) {
     sb.append(rosterSelect('工作表', 'rosterTab', v.workbook.sheets.map(n => [n, n]), v.sheetName, n => { v.manualMonth = ''; readRosterSource(v, null, n) }));
   }
   if (v.rows) {
+    if (v.needsStoreReview) sb.append(communityButton('捨棄這次修改，依最新資料重新預覽', () => {
+      v.error = '';
+      rosterMonth(v, v.month); rosterRedraw(v);
+    }));
     const month = input('month'); month.id = 'rosterMonth'; month.value = v.month;
     month.onchange = () => { v.error = ''; v.fallback = false; v.manualMonth = month.value; rosterMonth(v, month.value); rosterRedraw(v) };
     sb.append(field('匯入月份', month));
@@ -3375,6 +3483,7 @@ function drawRosterPreview(sb, v) {
   const storePatch = storeEnabled && RosterImport.storePatch(v.storeDraft);
   const pendingReview = storeEnabled && v.storeDraft.rows.some(r => r.decision === 'review');
   const commit = communityButton('確定匯入', () => {
+    if (v.needsStoreReview) return;
     if (storePatch && !hasStoreOps()) { rosterRedraw(v); return; }
     const payload = {month: v.month, op: opId(), changes: Array.from(selected.values())};
     if (storePatch) payload.storePatch = storePatch;
@@ -3398,7 +3507,7 @@ function drawRosterPreview(sb, v) {
     }
     problems.replaceChildren();
     rosterNotes(problems, '請確認勾選的班次', Array.from(invalid));
-    commit.disabled = !preview.ready || (!n && !storePatch) || pendingReview || !!invalid.size;
+    commit.disabled = !!v.needsStoreReview || !preview.ready || (!n && !storePatch) || pendingReview || !!invalid.size;
   }
   if (preview.changes.length) {
     const section = el('section', 'sec');
@@ -3464,11 +3573,20 @@ async function submitRoster(v, payload) {
   } else if (!uncertain && !ok) {
     // 後端已明確拒絕；用回讀的班表重算，讓排班人員看過最新差異再勾選。
     v.attempt = null; rosterRetry = null;
-    if (importing) {
+    if (importing && payload.storePatch && /店務資料已變更/.test(v.error)) {
+      v.needsStoreReview = true;
+      v.error += '。剛才核對和修改的內容仍在下方。';
+    } else if (importing) {
       v.base = confirmedState; v.picks.clear();
       if (v.storeDraft) rosterMonth(v, v.month);
     }
-    if (deleting) { v.preview = null; v.confirming = false }
+    if (deleting) {
+      v.preview = null; v.confirming = false;
+      if (view === v && Array.isArray(S.myShiftKeys) && /已變更|重新預覽再確認/.test(v.error)) {
+        await previewMonth(v, v.month, true);
+        return;
+      }
+    }
   }
   if (edit) quickIssues.delete(edit.key);
   render();
@@ -3478,9 +3596,9 @@ async function submitRoster(v, payload) {
 async function submitSwap(v, button, note) {
   if (v.sending) return;
   if (!v.attempt) {
-    const candidates = v.b ? [v.b] : rosterKeys().filter(k => roster()[k] === v.to);
-    if (roster()[v.a] !== me || !candidates.some(k => roster()[k] === v.to && ok(v.a, k))) {
-      $("ss").textContent = v.b && roster()[v.b] !== v.to ? "對方的班已換人，請重新選班。" :
+    const candidates = v.b ? [v.b] : rosterKeys().filter(k => shiftOwner(k) === v.to);
+    if (!isMyShift(v.a) || !candidates.some(k => shiftOwner(k) === v.to && ok(v.a, k))) {
+      $("ss").textContent = v.b && shiftOwner(v.b) !== v.to ? "對方的班已換人，請重新選班。" :
         noSwapReason(v.a, candidates, me);
       return;
     }
@@ -3504,7 +3622,7 @@ async function submitSwap(v, button, note) {
   }
   // 正式後端提供 createdId；舊版回應只帶班表。每班唯一的待回覆申請可精確對回這次送出的兩人與班別。
   if (!createdId) {
-    const matches = S.reqs.filter(r => r.from === me && r.to === extra.to && r.a === extra.a &&
+    const matches = S.reqs.filter(r => myParty(r, 'from') && r.to === extra.to && r.a === extra.a &&
       (r.b || "") === (extra.b || "") && r.state === "wait");
     if (matches.length === 1) createdId = matches[0].id;
   }
@@ -3513,9 +3631,9 @@ async function submitSwap(v, button, note) {
 }
 
 function drawSwap(sb, v, head) {
-  const r = S.reqs.find(x => x.id === v.id && (x.from === me || x.to === me));
+  const r = S.reqs.find(x => x.id === v.id && (myParty(x, 'from') || myParty(x, 'to')));
   if (!r) { head("找不到這筆換班申請", "請回班表查看換班紀錄。"); return }
-  const pending = r.state === "wait", recipient = r.to === me;
+  const pending = r.state === "wait", recipient = myParty(r, 'to');
   const decline = () => communityButton("不方便", () => send("decline", { id: r.id }, "已回覆不方便"), "gray");
   if (pending && recipient && !r.b) {
     const keys = swapChoices(r);
@@ -4015,7 +4133,8 @@ function projectQuick() {
   S = Object.assign({}, S);
   for (const { list, action, extra } of pendingQuick) {
     if (action === 'importRoster' || action === 'importStoreRoster') {
-      if (!S.editor) continue;
+      // 已有本人班次清單時，等班主與清單同一份回應，再一起更新。
+      if (!S.editor || Array.isArray(S.myShiftKeys)) continue;
       S.roster = Object.assign({}, S.roster);
       for (const change of extra.changes) S.roster[change.k] = change.name;
       continue;
@@ -4338,7 +4457,11 @@ async function send(action, extra, done) {
     }
   }
   let uncertain = false;
-  const ok = await api(action, extra, null, (_, unknown) => { uncertain = unknown });
+  const ok = await api(action, extra, null, (reason, unknown) => {
+    uncertain = unknown;
+    if (view === current && Number.isInteger(extra.rev) && (action === 'editNote' || action === 'editEvent'))
+      $('ss').textContent = draftMessage(reason);
+  });
   if (current) current.sending = false;
   if (creation && !ok && view === current) {
     if (uncertain) $('ss').textContent = '送出結果還沒確認，請用原稿再確認一次。';
@@ -4819,7 +4942,7 @@ function tourSteps(state) {
   }
   add('welcome', 'roster', '從 LINE 群組開值班表', '不用註冊。第一次點連結或卡片，選自己的名字等澤君核准。', '#title');
   add('next', 'roster', '你的下一班', '點這張卡片，可在月曆選取那一天，查看早晚班。', '#next .next');
-  if (hasStoreOps(state)) add('dutyRules', 'roster', '值班須知', '點開看早晚班時間。今天有班時，當班要做的事會排在前面。', '#dutyRulesToggle', false, 2);
+  if (hasMonthStoreData(ym, state)) add('dutyRules', 'roster', '值班須知', '點開看早晚班時間。今天有班時，當班要做的事會排在前面。', '#dutyRulesToggle', false, 2);
   add('calendar', 'roster', '在月曆找自己的班', hasStoreOps(state) ? '藍色是你的班。摺角寫當天的行程，日期旁的小蛋糕表示有同事生日。' : '太陽是早班，月亮是晚班。藍色的是你的班。', '#days .dc.me');
   add('day', 'roster', '點日期，看誰值班', '早晚班人名都在這。點「分享值班提醒」就能選日期傳到群組。', '#dayd', true);
   add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .pick-colleagues .row', true);
@@ -4828,7 +4951,7 @@ function tourSteps(state) {
   add('holiday', 'roster', '看看哪幾天放假', '月曆上方的卡片寫了假期日期，點一下，月曆會標出那幾天。', '#holidayFeature .fest-card', true);
   add('months', 'roster', '看上個月或下個月', '左右箭頭切換月份。看其他月份時，按「本月」就能回來。', '#mon');
   add('board', 'board', '公布欄', '在這裡看店裡的公告、活動時間和地點。', '#p-board h1');
-  if (hasStoreOps(state)) add('storeOps', 'board', '查看本月分工', '展開清潔區域看自己的分配，也能在這裡查值班時間和排休須知。', '#store-cleaning summary');
+  if (hasMonthStoreData(ym, state)) add('storeOps', 'board', '查看本月分工', '展開清潔區域看自己的分配，也能在這裡查值班時間和排休須知。', '#store-cleaning summary');
   if (Array.isArray(state.openShifts)) add('claimShift', 'roster', '空班可以認領', '從清單點進日期，按「我來值」再確認。已經值同一天另一班的同事會看到原因。', '#openShiftList .open-shift-link');
   add('community', 'community', '投票區', '沒投的票、還沒點的餐，都在「待你回覆」。點進去就能選。', '#communityList .community-heading-list');
   add('wish', 'wish', '想跟澤君說什麼', '點「我要許願」寫下來，只有澤君看得到。回覆也在這一頁。', '#wishBtn');
@@ -4904,6 +5027,8 @@ function showTourStep(step, session) {
           [keyToShow]: me, [first + '|pm']: sampleName,
           [moveCalendarDate(first, 2) + '|am']: sampleName
         };
+        if (Array.isArray(preview.myShiftKeys)) preview.myShiftKeys = [keyToShow];
+        preview.activeShiftOwners = {};
         preview.reqs = []; preview.covers = []; preview.busySlots = [];
         session.sample = true;
       }
@@ -4926,12 +5051,15 @@ function showTourStep(step, session) {
       session.sample=true;
     }
     if (step.id === 'cover') {
-      const entry = preview.covers.find(c => c.state === 'open' && c.from !== me &&
-        roster()[c.k] === c.from && !shiftEnded(c.k) && canCover(me, c.k));
+      const entry = preview.covers.find(c => c.state === 'open' && !myParty(c, 'from') &&
+        recordOwnerMatches(c.k, c.from) && !shiftEnded(c.k) && canCover(me, c.k));
       if (!entry) {
         const date = moveCalendarDate(todayStr(), 2);
         const coverKey = date + '|am';
         preview.roster = {...preview.roster, [coverKey]: sampleName, [date + '|pm']: ''};
+        if (Array.isArray(preview.myShiftKeys)) preview.myShiftKeys = preview.myShiftKeys.filter(k => k.slice(0,10) !== date);
+        preview.activeShiftOwners = {...preview.activeShiftOwners};
+        delete preview.activeShiftOwners[coverKey];
         preview.covers = [{id:'tour-cover', k:coverKey, from:sampleName, state:'open'}];
         session.sample = true;
       }

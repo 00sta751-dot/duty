@@ -1030,9 +1030,11 @@ const RosterImport = (() => {
   }
 
   function storeDraft(extra, state, month) {
-    const current = state.storeOps?.[month] || {}, known = new Set(state.rosterNames || []);
+    const current = {...state.storeOps?.[month]}, known = new Set(state.rosterNames || []);
+    // 可提醒狀態只用於畫面；匯入只比對、送出原區域欄位。
+    if (current.cleaning) current.cleaning = current.cleaning.map(({canRemind, ...area}) => area);
     const rows = [], provided = new Set();
-    const draft = {rows, provided, current, rev: current.rev || 0, month};
+    const draft = {rows, provided, current, rev: state.storeMonthRevisions?.[month] ?? current.rev ?? 0, month};
     if (!extra || extra.month !== month) return draft;
     for (const key of storeGroups) {
       const sec = extra[key];
