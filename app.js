@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 56;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 57;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -883,15 +883,245 @@ function revealCleaning() {
   section.scrollIntoView({block:'start'});
 }
 function appendCleaningLine(host) {
-  if (!hasStoreOps()) return;
+  const existing = host.querySelector('.my-cleaning');
+  if (!hasStoreOps()) { existing?.remove(); return }
   const names = personalAreas();
   const assignment = names.join('、') || (cleaningAreas().length ? '本月未分配' : '尚未公布');
-  const link = el('a','my-cleaning');
+  if (existing) { existing.querySelector('b').textContent = assignment; return }
+  const link = el('a','my-cleaning next-line');
   link.href = '#store-cleaning';
   link.append(icon('broom','s'),el('span','','我的清潔區'),el('b','',assignment),chev());
   link.onclick = e => { e.preventDefault(); revealCleaning() };
-  host.querySelector('.next').after(link);
+  host.append(link);
 }
+const dutyRuleGroups = ['電話與接待', '一般值勤', '代班與排休', '早晚班交接'];
+
+// 「依據」只用來辨認校過的版本。兩個入口顯示的原文一律取自同一個月份的店務資料。
+const dutyRuleCopy = {
+  1: {basis:'值班遇到臨時帶看，請交代其他同事代值再離開', group:'代班與排休',
+    short:'值班臨時帶看，先交代同事代班再離開'},
+  2: {basis:'接電話時 *永慶農十六美家您好，敝姓 X 很高興為您服務*', group:'電話與接待',
+    short:'接電話說「永慶農十六美家您好，敝姓 X，很高興為您服務」'},
+  4: {basis:'見客戶.廠商.友店同仁應第一時間起立問好', group:'電話與接待',
+    short:'遇到客戶、廠商或友店同仁，立刻起身問好'},
+  5: {basis:'上值班請注意儀容整潔、制服(永慶領帶)，佩掛識別證', group:'一般值勤',
+    short:'值班時儀容整潔，穿制服、繫永慶領帶、戴識別證'},
+  6: {basis:'多點耐心應對，遇不懂.先跟對方留電話', group:'電話與接待',
+    short:'耐心回應，遇到不懂的事先留下對方電話'},
+  7: {basis:'電話找同事若遇外出，請問對方要留話', group:'電話與接待',
+    short:'來電找的同事外出，問對方要不要留話'},
+  8: {basis:'來店找同事若遇外出，請對方先坐，馬上聯絡同仁，若無法聯絡上則問對方是否有何事交辦或轉達', group:'電話與接待',
+    short:'來店找的同事外出，先請對方坐、立刻聯絡同事，聯絡不上再問有什麼要代辦或轉達'},
+  9: {basis:'值班桌電腦請勿打電動或上業務不相干網站', group:'一般值勤',
+    short:'值班桌電腦不玩遊戲，只上業務相關網站'},
+  10: {basis:'主動.積極注意周遭人事', group:'一般值勤',
+    short:'主動留意周遭的人和事'},
+  11: {basis:'更改休假，請於本班表劃休，遇值班請先找同事調班', group:'代班與排休',
+    short:'改休要在這張班表劃休，遇到值班先找同事調班'},
+  12: {basis:'晚值20:00盤點外借KEY追回', group:'早晚班交接',
+    short:'晚班 20:00 盤點並追回外借鑰匙', pm:'20:00 盤點並追回外借鑰匙'},
+  13: {basis:'晚值每天都要倒垃圾，倒垃圾時間兩個時段-16:30、18:00，星期三跟日沒有垃圾車還是要將垃圾打包起來，明日倒掉', group:'早晚班交接',
+    short:'晚班每天倒垃圾，時段為 16:30、18:00，週三、日無垃圾車，先打包、隔天倒',
+    pm:'倒垃圾時段為 16:30、18:00，週三、日先打包、隔天倒'},
+  14: {basis:'晚值下班時請轉接電話一線到自己手機', group:'早晚班交接',
+    short:'晚班下班時，把一線電話轉到自己的手機', pm:'下班時把一線電話轉到自己的手機'},
+  15: {basis:'早上先到公司的同仁開冷氣請兩邊營業廳都開啟，才不會耗電', group:'早晚班交接',
+    short:'早上先到的人開冷氣，兩邊營業廳都開以省電', am:'早上先到的人開冷氣，兩邊營業廳都要開'},
+  16: {basis:'晚值負責開招牌燈、室內扛棒燈，早值再關掉這些燈', group:'早晚班交接',
+    short:'晚班開招牌燈和室內扛棒燈，早班關掉這兩種燈',
+    am:'關招牌燈和室內扛棒燈', pm:'開招牌燈和室內扛棒燈'},
+  17: {basis:'播放音樂，只能播放「英文慢歌、爵士樂或沙發音樂」。', group:'一般值勤',
+    short:'音樂只播英文慢歌、爵士樂或沙發音樂'}
+};
+
+function dutyRuleSourceKey(text) {
+  return text.normalize('NFKC').replace(/[\s*]+/g, '').replace(/[.,!。]+$/, '');
+}
+
+function describeDutyRule({number, text}) {
+  const entry = dutyRuleCopy[number];
+  if (!entry?.basis || dutyRuleSourceKey(text) !== dutyRuleSourceKey(entry.basis)) {
+    return {number, text, short:text, group:'一般值勤', am:'', pm:''};
+  }
+  return {number, text, short:entry.short, group:entry.group, am:entry.am || '', pm:entry.pm || ''};
+}
+
+function dutyHours(section, hours, weekday) {
+  const groups = new Map();
+  for (const time of hours) {
+    const label = weekLabel(time.weekdays);
+    if (!groups.has(label)) groups.set(label, {days:time.weekdays, shifts:[]});
+    groups.get(label).shifts.push(time);
+  }
+  const other = el('details', 'duty-other-hours'), more = el('summary');
+  other.append(more);
+  const labels = [];
+  section.append(el('h3', '', '值班時間'));
+  let found = false;
+  for (const [label, {days, shifts}] of groups) {
+    const isToday = days.includes(weekday), block = el('div','duty-time-block');
+    block.append(el('b','duty-days',label));
+    const times = el('div','duty-time-list');
+    for (const t of shifts) {
+      const shift = el('div');
+      shift.append(el('span','',sName(t.shift)), el('b','',t.start+'–'+t.end));
+      times.append(shift);
+    }
+    block.append(times);
+    if (isToday) { found = true; section.append(block) }
+    else { labels.push(label); other.append(block) }
+  }
+  if (!found) section.append(el('p','duty-muted',hours.length ? '今天未列值班時段' : '尚未公布值班時段'));
+  if (labels.length) {
+    more.append(el('span','',labels.length === 1 ? '查看'+labels[0]+'時段' : '查看其他值班時段'), chev());
+    section.append(other);
+  }
+}
+
+// 點擊與鍵盤由原生 details 處理。長按只展開一次，放開時的 click 不再反轉。
+function enableRuleHold(container) {
+  let timer, held, start;
+  function cancel() { clearTimeout(timer); start = null }
+  container.onpointerdown = e => {
+    cancel(); held = null;
+    const summary = e.target.closest('.duty-group summary');
+    if (!summary || !e.isPrimary || e.button !== 0) return;
+    start = {x:e.clientX, y:e.clientY};
+    timer = setTimeout(() => { held = summary; summary.parentElement.open = true }, 480);
+  };
+  container.onpointermove = e => {
+    if (start && Math.hypot(e.clientX-start.x, e.clientY-start.y) > 8) cancel();
+  };
+  container.onpointercancel = container.onpointerup = container.onpointerleave = cancel;
+  container.oncontextmenu = e => { if (e.target.closest('.duty-group summary')) e.preventDefault() };
+  container.addEventListener('click', e => {
+    if (e.detail && held?.contains(e.target)) e.preventDefault();
+    held = null;
+  });
+}
+
+function buildDutyContent(hours, weekday, shift, tasks, rules, month) {
+  const content = el('div','duty-content'), schedule = el('section','duty-hours');
+  dutyHours(schedule, hours, weekday);
+  content.append(schedule);
+  if (shift && tasks.length) {
+    const section = el('section','duty-today'), list = el('ul');
+    section.append(el('h3','','今天這一班要做的'));
+    for (const rule of tasks) {
+      const item = el('li');
+      item.dataset.ruleNumber = rule.number;
+      item.append(el('span','duty-number',rule.number), el('span','',rule[shift]));
+      list.append(item);
+    }
+    section.append(list); content.append(section);
+  }
+  if (!rules.length) {
+    content.append(el('p','duty-muted','本月尚未公布值班須知'));
+    return content;
+  }
+  const all = el('section','duty-all'), heading = el('div','duty-all-heading');
+  heading.append(el('h3','',month ? monthTitle(month)+'值班須知' : '全部須知'), el('span','duty-muted','點條文看原文'));
+  all.append(heading);
+  for (const label of dutyRuleGroups) {
+    const items = rules.filter(rule => rule.group === label);
+    if (!items.length) continue;
+    const group = el('section','duty-group');
+    group.append(el('h4','',label));
+    for (const rule of items) {
+      const item = el('details'), summary = el('summary');
+      item.dataset.ruleNumber = rule.number;
+      summary.append(el('span','duty-number',rule.number), el('span','',rule.short));
+      item.append(summary, el('p','duty-original',rule.text));
+      group.append(item);
+    }
+    all.append(group);
+  }
+  enableRuleHold(all);
+  content.append(all);
+  return content;
+}
+
+const dutyOpenKey = 'dutyRulesOpen';
+let dutyOpen = store.get(dutyOpenKey) === '1', dutyContentKey = '';
+function mountDutyDisclosure(toggle, body, build) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let frame = 0, velocity = 0, fade;
+  function populate() { if (!body.firstChild) body.append(build()) }
+  function settle() {
+    body.hidden = !dutyOpen;
+    body.style.height = '';
+    body.classList.remove('duty-moving');
+    frame = velocity = 0;
+  }
+  toggle.setAttribute('aria-controls', body.id);
+  toggle.setAttribute('aria-expanded', String(dutyOpen));
+  body.hidden = body.inert = !dutyOpen;
+  if (dutyOpen) populate();
+  toggle.onclick = () => {
+    const height = body.getBoundingClientRect().height;
+    const opacity = body.hidden ? 0 : Number(getComputedStyle(body).opacity);
+    cancelAnimationFrame(frame);
+    fade?.cancel();
+    dutyOpen = !dutyOpen;
+    store.set(dutyOpenKey, dutyOpen ? '1' : '0');
+    toggle.setAttribute('aria-expanded', String(dutyOpen));
+    populate();
+    body.hidden = false;
+    body.inert = !dutyOpen;
+    body.style.height = '';
+    if (reduced.matches) {
+      velocity = 0;
+      body.classList.remove('duty-moving');
+      fade = body.animate([{opacity}, {opacity:dutyOpen ? 1 : 0}], {duration:140,easing:'ease-out'});
+      fade.onfinish = settle;
+      return;
+    }
+    const target = dutyOpen ? body.getBoundingClientRect().height : 0;
+    let current = height, last = performance.now();
+    const omega = 2 * Math.PI / .32; // 臨界阻尼 1.0，與當日浮板相同的反應時間。
+    body.classList.add('duty-moving');
+    body.style.height = current+'px';
+    function advance(time) {
+      if (!body.isConnected) return;
+      const dt = Math.max(0,time-last) / 1000, decay = Math.exp(-omega*dt);
+      const distance = current-target, tail = velocity+omega*distance;
+      current = target+(distance+tail*dt)*decay;
+      velocity = (velocity-omega*tail*dt)*decay;
+      if (distance*(current-target) <= 0 || (Math.abs(current-target)<.25 && Math.abs(velocity)<4)) {
+        settle(); return;
+      }
+      body.style.height = Math.max(0,current)+'px';
+      last = time;
+      frame = requestAnimationFrame(advance);
+    }
+    frame = requestAnimationFrame(advance);
+  };
+}
+
+function renderDutyRules(host, today) {
+  const old = $('dutyRulesToggle'), oldBody = $('dutyRulesBody');
+  if (!hasStoreOps()) { old?.remove(); oldBody?.remove(); return }
+  const data = storeMonth(), currentMonth = today.slice(0,7), otherMonth = ym !== currentMonth;
+  const shift = ['am','pm'].find(s => roster()[dkey(today,s)] === me);
+  const todayData = otherMonth ? storeMonth(currentMonth) : data;
+  const hours = todayData.notices?.hours || [], monthRules = data.rules || [];
+  // 翻到其他月份仍可看該月完整條文；「今天」只採用台北今天的班與當月規定。
+  const todayRules = otherMonth && shift ? todayData.rules || [] : monthRules;
+  const key = JSON.stringify([ym,today,shift,hours,monthRules,otherMonth && shift && todayRules]);
+  if (old && dutyContentKey === key) return;
+  old?.remove(); oldBody?.remove();
+  dutyContentKey = key;
+  const rules = monthRules.map(describeDutyRule);
+  const tasks = shift ? (todayRules === monthRules ? rules : todayRules.map(describeDutyRule)).filter(rule => rule[shift]) : [];
+  const count = rules.length ? rules.length+' 條' : '尚未公布';
+  const hint = shift ? '今天你值'+sName(shift)+'・'+(tasks.length ? tasks.length+' 件事要做' : count) : count;
+  const toggle = el('button','next-line duty-toggle'), body = el('div','duty-body');
+  toggle.id = 'dutyRulesToggle'; body.id = 'dutyRulesBody';
+  toggle.append(icon('book','s'), el('span','','值班須知'), el('b','',hint), chev());
+  host.append(toggle,body);
+  mountDutyDisclosure(toggle, body, () => buildDutyContent(hours, dateOf(today).getDay() || 7, shift, tasks, rules, otherMonth ? ym : ''));
+}
+
 function renderCleaningAlerts() {
   const host = $('cleaningAlerts');
   host.replaceChildren(); host.hidden = true;
@@ -1955,11 +2185,17 @@ function shiftDayLink(k, className) {
 
 function renderNextShift(today) {
   const host = $('next'), [upcoming, ...rest] = myKeys().filter(k => !shiftEnded(k));
+  // 更新班次不重建下方正在閱讀的須知，保留原文、焦點與捲動位置。
+  host.querySelector(':scope > details')?.remove();
+  function placeCard(card) {
+    const previous = host.querySelector('.next');
+    if (previous) previous.replaceWith(card); else host.prepend(card);
+  }
   const lab = el('div', 'lab', '你的下一班');
   if (!upcoming) {
     const empty = el('div', 'next');
     empty.append(lab, el('div', 'big', '沒有排班'));
-    host.replaceChildren(empty);
+    placeCard(empty);
     nextOpen = false;
     return;
   }
@@ -1978,14 +2214,15 @@ function renderNextShift(today) {
   shift.append(shiftIcon(p.s), el('b', null, sName(p.s)), el('span', null, hours(upcoming)));
   card.setAttribute('aria-describedby', 'nextLabel nextHours');
   card.append(lab, big, shift);
-  host.replaceChildren(card);
+  placeCard(card);
   if (!rest.length) { nextOpen = false; return }
 
   const details = el('details'), summary = el('summary', 'more');
   const title = el('span'), list = el('div', 'rest');
+  if (hasStoreOps()) { summary.classList.add('next-line'); summary.append(icon('cal','s')) }
   summary.append(title, chev());
   details.append(summary, list);
-  host.append(details);
+  card.after(details);
   function updateList() {
     nextOpen = details.open;
     title.textContent = nextOpen ? '收起' : '之後還有 ' + rest.length + ' 班';
@@ -2043,6 +2280,7 @@ function render() {
 
   renderNextShift(today);
   appendCleaningLine($('next'));
+  renderDutyRules($('next'), today);
   renderCleaningAlerts();
 
   // 有人在找代班
@@ -4581,6 +4819,7 @@ function tourSteps(state) {
   }
   add('welcome', 'roster', '從 LINE 群組開值班表', '不用註冊。第一次點連結或卡片，選自己的名字等澤君核准。', '#title');
   add('next', 'roster', '你的下一班', '點這張卡片，可在月曆選取那一天，查看早晚班。', '#next .next');
+  if (hasStoreOps(state)) add('dutyRules', 'roster', '值班須知', '點開看早晚班時間。今天有班時，當班要做的事會排在前面。', '#dutyRulesToggle', false, 2);
   add('calendar', 'roster', '在月曆找自己的班', hasStoreOps(state) ? '藍色是你的班。摺角寫當天的行程，日期旁的小蛋糕表示有同事生日。' : '太陽是早班，月亮是晚班。藍色的是你的班。', '#days .dc.me');
   add('day', 'roster', '點日期，看誰值班', '早晚班人名都在這。點「分享值班提醒」就能選日期傳到群組。', '#dayd', true);
   add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .pick-colleagues .row', true);
@@ -5006,7 +5245,7 @@ const tourPresentation = (() => {
 })();
 
 // 每個新功能步驟標註 since，再調高這個版本；看過舊版的人只走新增的步驟。
-const TOUR_RELEASE = 1;
+const TOUR_RELEASE = 2;
 const seenTours = new Map(); // 瀏覽器停用本機儲存時，至少這次開頁不會重播。
 const deferredTours = new Set();
 let tourScheduled = false;
@@ -5016,9 +5255,10 @@ function seenTourRelease(scope) {
   return Math.max(seenTours.get(scope) || 0, Number(store.get(key)) || 0, Number(ss.get(key)) || 0);
 }
 
-function rememberTourRelease(scope) {
+function rememberTourRelease(scope, steps) {
   const key = 'dutyTour/' + scope;
-  const release = Math.max(TOUR_RELEASE, seenTourRelease(scope));
+  // 舊後端只有第 1 版步驟；等店務啟用後再介紹第 2 版。
+  const release = Math.max(seenTourRelease(scope), ...steps.map(step => step.since));
   seenTours.set(scope, release);
   store.set(key, String(release));
   ss.set(key, String(release));
@@ -5056,7 +5296,7 @@ function scheduleTour() {
     displayTourStep(0);
     if (tour && !tour.closing) {
       // 在第一個打亮目標顯示後就記下。更新或關閉分頁時，不會再從頭自動播。
-      rememberTourRelease(scope);
+      rememberTourRelease(scope, steps);
       $('tourNext').focus({preventScroll: true});
     }
   });
@@ -5088,7 +5328,7 @@ function endTour(remember) {
   const session = tour;
   if (!session || (remember && session.closing)) return;
   session.closing = true;
-  if (remember) rememberTourRelease(session.scope);
+  if (remember) rememberTourRelease(session.scope, session.steps);
   // 框還看得見時，底下的日期或面板也要留在原位。若登入失效則立即收起。
   tourPresentation.hide(() => {
     if (tour !== session) return;
