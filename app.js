@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 40;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 41;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -532,12 +532,16 @@ function dayRows(ds) { const R = roster(), mk = myKeys(), out = [];
   (S.events || []).filter(e => e.date === ds).forEach(e => out.push(row("link", [icon("board", "s"), main(e.name, [e.time, e.place].filter(Boolean).join("・")), chev()], () => open({ t: "event", e }))));
   if (!out.length) out.push(el("div", "empty", "尚未排班"));
   if (!document.body.classList.contains('stale')) {
-    const share = row('link', [icon('share', 's'), main('分享值班提醒'), chev()], () => {
+    // 澤君 1130「不會先跳出我已經按的那一天」「很不人性化」：常用的「分享這天」一鍵完成；要多天才開選日期，且預先選好這一天。
+    const one = row('link', [icon('share', 's'), main('分享這天值班'), chev()], () => {
       if (!S || document.body.classList.contains('stale')) return;
-      const today = todayStr();
-      open({ t: 'shareDays', days: [today], month: today.slice(0, 7) });
+      shareRecord('day', dayShareRecord(ds));
     });
-    out.push(share);
+    const many = row('link', [icon('cal', 's'), main('一次分享好幾天', '例如五六日'), chev()], () => {
+      if (!S || document.body.classList.contains('stale')) return;
+      open({ t: 'shareDays', base: ds, days: [ds], month: ds.slice(0, 7) });
+    });
+    out.push(one, many);
   }
   return out }
 function setTab(t, refreshContent = false) {
@@ -656,8 +660,9 @@ function render() {
     const bt = el("button", "act" + (editMode ? " solid" : ""), editMode ? "完成" : "開始修改"); bt.onclick = () => { editMode = !editMode; render() }; eb0.append(tx, bt) }
 
   // 月曆／清單
-  const seg = $("viewSeg"); seg.replaceChildren(); [["cal", "月曆"], ["list", "全店清單"]].forEach(([m, n]) => { const b = el("button", mode === m ? "on" : "", n); b.setAttribute("aria-pressed", String(m === mode)); b.onclick = () => { mode = m; render() }; seg.append(b) });
-  $("calView").hidden = mode !== "cal"; $("listView").hidden = mode !== "list";
+  // 澤君 1130「不需要全店清單」：只留月曆，不再顯示切換鈕。
+  mode = "cal"; $("viewSeg").replaceChildren(); $("viewSeg").hidden = true;
+  $("calView").hidden = false; $("listView").hidden = true;
   const shortName = name => Array.from(name || "—").slice(-2).join("");
   const days = $("days"); days.replaceChildren(); const lead = (firstDay.getDay() + 6) % 7; for (let i = 0; i < lead; i++) days.append(el("div"));
   for (let d = 1; d <= nDays; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp, w = (ma && waiting(ka)) || (mp && waiting(kp));
@@ -972,8 +977,8 @@ function moveCalendarDate(ds, days, months = 0) {
   return date.toISOString().slice(0, 10);
 }
 function drawShareDates(sb, v, head) {
-  head('選擇分享日期', '可跨月選擇，最多 7 天');
-  const today = todayStr(), first = v.month + '-01';
+  head('選要分享的日期', '點日期加選或取消，最多 7 天');
+  const today = todayStr(), first = v.month + '-01', base = v.base || today;
   const redraw = focus => {
     const top = sb.scrollTop;
     drawSheet();
@@ -981,9 +986,10 @@ function drawShareDates(sb, v, head) {
     sb.scrollTop = top;
   };
   const shortcuts = el('div', 'share-presets');
-  const weekday = dateOf(today).getDay();
-  const friday = moveCalendarDate(today, 5 - (weekday || 7));
-  for (const [label, start] of [['這個週末（五六日）', friday], ['接下來三天', today]]) {
+  // 以剛剛點的那天為準：那天是五六日就選那個週末，否則選接下來的週末。
+  const weekday = dateOf(base).getDay();
+  const friday = moveCalendarDate(base, weekday === 0 ? -2 : weekday === 6 ? -1 : 5 - weekday);
+  for (const [label, start] of [['那個週末（五六日）', friday], ['從 ' + shareDate(base).replace(/（.）$/, '') + ' 起連續三天', base]]) {
     const b = el('button', '', label);
     b.onclick = () => {
       v.days = [start, moveCalendarDate(start, 1), moveCalendarDate(start, 2)];
@@ -1024,7 +1030,7 @@ function drawShareDates(sb, v, head) {
   summary.setAttribute('aria-live', 'polite');
   summary.append(el('b', '', '已選 ' + v.days.length + ' 天'));
   if (v.days.length) summary.append(el('span', '', v.days.map(shareDate).join('、')));
-  const send = communityButton('分享值班提醒', () => {
+  const send = communityButton(v.days.length ? '分享 ' + v.days.length + ' 天值班' : '請先選日期', () => {
     if (!v.days.length || !S || document.body.classList.contains('stale')) return;
     return shareRecord('day', dayShareRecord(v.days.join('_')));
   });
