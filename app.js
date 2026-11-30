@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 54;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 55;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -91,7 +91,10 @@ function followSharedLink() {
   if (page === 'community' && item?.closed) communityHistory = true;
   setTab(page, true);
   if (day && page === 'roster') revealDayDetail();
-  if (dates) open(dates.length === 1 ? { t: 'day', ds: dates[0] } : { t: 'sharedDays', days: dates });
+  if (dates) {
+    if (dates.length > 1) open({t:'sharedDays', days:dates});
+    else if (!mobileDay.matches) open({t:'day', ds:dates[0]});
+  }
   else if (!item) toast(label + '已找不到，請向分享的人確認');
   else if (type === 'swap' && item.from !== me && item.to !== me) toast('這筆申請只有換班雙方可以開啟');
   else {
@@ -383,6 +386,7 @@ async function request(action, extra, edit, onFailure, onSuccess) {
 /* ---------- 小工具 ---------- */
 const NS = "http://www.w3.org/2000/svg";
 const ICON = {
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
   share: '<path d="M12 15V3m-4 4 4-4 4 4M7 10H5v11h14V10h-2"/>',
   poll: '<path d="M5 20V10h4v10M10 20V4h4v16M15 20v-7h4v7M3 20h18"/>',
   meal: '<path d="M5 3v6M8 3v6M11 3v6M5 7h6M8 9v12M19 3c-3 2-4 7-1 9h1M19 3v18"/>',
@@ -625,6 +629,7 @@ function clearMemberState() {
   if (tour) endTour(false);
   manualTourScope = '';
   calendarEditor = null;
+  dayPanel.reset();
   S = confirmedState = null; me = ''; ym = ''; selDay = ''; highlightedHoliday = holidayCardSignature = ''; rosterRetry = null;
   pendingQuick.clear(); quickIssues.clear();
   close(); wipePrivate();
@@ -838,6 +843,7 @@ function dayEditButton(ds, inCalendar = false) {
   const editing = inCalendar && !!calendarEditor;
   const button = act(editing ? "完成修改" : "修改早晚班", () => {
     if (!inCalendar) { open({ t:"editday", ds }); return }
+    if (ds !== selDay || !S?.editor) return;
     calendarEditor = editing ? null : {};
     render();
     if (calendarEditor) $("editPersonAm")?.focus({preventScroll:true});
@@ -927,7 +933,7 @@ function setTab(t, refreshContent = false) {
   else if (S) renderTabs();
 }
 function renderTabs() {
-  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["community", "投票點餐", "poll"], ["wish", "許願池", "wish"]]; if (S.admin || canImportRoster()) defs.push(["admin", "管理", "admin"]);
+  const defs = [["roster", "班表", "cal"], ["board", "公告", "board"], ["community", "投票區", "poll"], ["wish", "許願池", "wish"]]; if (S.admin || canImportRoster()) defs.push(["admin", "管理", "admin"]);
   if (!defs.some(d => d[0] === tab)) tab = "roster";
   const badge = { roster: S.reqs.filter(r => r.state === "wait" && r.to === me).length, admin: (S.pending || []).length };
   badge.community = (S.polls || []).filter(x => !x.closed && !x.voted).length + (S.orders || []).filter(x => !x.closed && !x.ordered).length;
@@ -1019,8 +1025,14 @@ function renderHolidayCards(holidays, today) {
       showHolidayHighlight();
       const date = h.start < ym + '-01' ? ym + '-01' : h.start;
       const cell = Array.from($('days').children).find(n => n.getAttribute('data-date') === date);
-      cell?.focus({preventScroll:true});
-      cell?.scrollIntoView({block:'center', inline:'nearest'});
+      if (mobileDay.matches) {
+        selDay = date;
+        render();
+        revealDayDetail();
+      } else {
+        cell?.focus({preventScroll:true});
+        cell?.scrollIntoView({block:'center', inline:'nearest'});
+      }
     };
     if (h.start === focusDate) refocus = card;
     gallery.append(card);
@@ -1032,12 +1044,309 @@ function renderHolidayCards(holidays, today) {
   refocus?.focus({preventScroll:true});
 }
 
-function revealDayDetail() {
+const mobileDay = window.matchMedia('(width < 600px)');
+const dayPanel = (() => {
+  const panel = $('dayDetail'), header = $('dayh'), body = $('dayd');
+  const clip = el('div','day-clip');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const omega = 2 * Math.PI / .32; // response 0.32 秒，臨界阻尼 1.0
+  let shown = '', closing = false, y = 0, speed = 0, frame = 0, last = 0;
+  let gesture = null, extraRoom = 0, autoScroll = false, preferredHeight = null;
+  let fadeFrame = 0, layers = [];
+  const travel = () => panel.offsetHeight + 20;
+
+  function paint() {
+    panel.style.transform = reduced.matches ? 'none' : 'translateY(' + y + 'px)';
+    panel.style.opacity = reduced.matches ? String(Math.max(0, 1 - y / travel())) : '';
+  }
+  function stop() { cancelAnimationFrame(frame); frame = 0 }
+  function clearEchoes() {
+    cancelAnimationFrame(fadeFrame);
+    for (const layer of layers) layer.node.remove();
+    layers = [];
+    header.style.opacity = body.style.opacity = '';
+  }
+  function reset() {
+    stop(); clearEchoes();
+    shown = ''; closing = false; gesture = null; y = speed = 0;
+    header.hidden = body.hidden = true;
+    header.replaceChildren(); body.replaceChildren();
+    panel.style.transform = panel.style.opacity = panel.style.maxHeight = '';
+    preferredHeight = null;
+    body.inert = false;
+  }
+  function advance(time) {
+    frame = 0;
+    const target = closing ? travel() : 0, distance = y - target;
+    const dt = Math.max(0, time - last) / 1000, decay = Math.exp(-omega * dt);
+    last = time;
+    const tail = speed + omega * distance;
+    y = target + (distance + tail * dt) * decay;
+    speed = (speed - omega * tail * dt) * decay;
+    if (distance * (y - target) <= 0 || (Math.abs(y - target) < .2 && Math.abs(speed) < 3)) {
+      y = target; speed = 0;
+      if (closing) reset(); else paint();
+      return;
+    }
+    paint();
+    frame = requestAnimationFrame(advance);
+  }
+  function spring() {
+    stop(); last = performance.now();
+    frame = requestAnimationFrame(advance);
+  }
+  function crossfade() {
+    // 只有文字交叉淡入。陰影、材質與殘影共用正在移動的同一張面板。
+    const copy = el('div','day-echo');
+    copy.inert = true; copy.setAttribute('aria-hidden', 'true');
+    copy.style.height = panel.clientHeight + 'px';
+    copy.append(header.cloneNode(true), body.cloneNode(true));
+    // WebKit 複製 select 時會回到預設人選，保留換日前畫面上實際選中的姓名。
+    const originals = body.querySelectorAll('select');
+    copy.querySelectorAll('select').forEach((select,i) => { select.selectedIndex = originals[i].selectedIndex });
+    copy.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+    panel.append(copy);
+    copy.querySelector('.day-body').scrollTop = body.scrollTop;
+    const start = performance.now();
+    layers.push({node:copy,start});
+    cancelAnimationFrame(fadeFrame);
+    function fade(time) {
+      const progress = since => Math.max(0,Math.min(1,(time - since) / 150));
+      for (const layer of layers) {
+        const t = progress(layer.start);
+        layer.node.style.opacity = String(1 - t);
+        if (t === 1) layer.node.remove();
+      }
+      layers = layers.filter(layer => layer.node.isConnected);
+      const t = progress(start);
+      header.style.opacity = body.style.opacity = t === 1 ? '' : String(t);
+      if (layers.length) fadeFrame = requestAnimationFrame(fade);
+    }
+    fade(start);
+  }
+  function renderDay(date, draw) {
+    if (!mobileDay.matches) {
+      if (shown) reset();
+      draw();
+      return;
+    }
+    if (!date) {
+      if (!shown || closing) return;
+      closing = true; body.inert = true; gesture = null;
+      header.querySelectorAll('button').forEach(button => { button.disabled = true });
+      stopAutoScroll();
+      spring();
+      return;
+    }
+    const first = !shown, changed = !first && shown !== date, oldHeight = panel.offsetHeight;
+    if (changed) crossfade();
+    if (first || changed || closing) {
+      const max = preferredHeight?.date === date && preferredHeight.height;
+      panel.style.maxHeight = max ? 'min(var(--day-max-height,50vh),' + max + 'px)' : '';
+    }
+    if (first || changed) body.scrollTop = 0;
+    shown = date;
+    body.inert = false;
+    draw();
+    if (first) { y = travel(); speed = 0; paint() }
+    const heightChange = changed && !reduced.matches ? panel.offsetHeight - oldHeight : 0;
+    if (heightChange) { y += heightChange; paint() }
+    if (first || closing || heightChange) { closing = false; spring() }
+  }
+
+  function mount() {
+    if (mobileDay.matches) {
+      panel.before(clip); clip.append(panel);
+    } else {
+      if (clip.contains(panel)) clip.before(panel);
+      clip.remove();
+    }
+  }
+  function fit() {
+    if (!mobileDay.matches || (body.contains(document.activeElement) && document.activeElement.matches('select'))) return;
+    const viewport = window.visualViewport;
+    if (viewport && viewport.scale !== 1) return;
+    const height = viewport?.height || innerHeight;
+    const style = document.documentElement.style;
+    const tabHeight = $('navigation').getBoundingClientRect().height;
+    style.setProperty('--day-dock-height', ((viewport?.offsetTop || 0) + height - tabHeight) + 'px');
+    style.setProperty('--day-max-height', (height / 2) + 'px');
+    style.setProperty('--day-browser-inset', Math.max(0,innerHeight - (viewport?.offsetTop || 0) - height) + 'px');
+  }
+  function stopAutoScroll() {
+    if (autoScroll) window.scrollTo({top:scrollY, behavior:'instant'});
+    autoScroll = false;
+  }
+  function fitBeside(cell) {
+    const room = Math.floor($('navigation').getBoundingClientRect().top - cell.getBoundingClientRect().bottom);
+    // 下方還能顯示標題和兩列時，就用這段空間。更靠近分頁列才需要移動月曆。
+    preferredHeight = {date:cell.dataset.date, height:room >= 150 ? room : 0};
+  }
+  function revealWeek(cell, direct) {
+    if (!cell || !shown) return;
+    stopAutoScroll();
+    const row = cell.getBoundingClientRect();
+    const top = $('navigation').getBoundingClientRect().top - panel.offsetHeight;
+    const delta = row.bottom > top ? row.bottom - top : direct ? 0 : Math.min(0, row.top - (window.visualViewport?.offsetTop || 0));
+    if (Math.abs(delta) < 1) return;
+    // 最後一週也要能剛好移出面板。只補缺少的捲動空間，收起當下保留使用者的位置。
+    const missing = Math.ceil(scrollY + delta + innerHeight + 12 - document.documentElement.scrollHeight);
+    if (missing > 0) setRoom(extraRoom + missing);
+    autoScroll = true;
+    window.scrollBy({top:delta, behavior:reduced.matches ? 'instant' : 'smooth'});
+  }
+  function setRoom(px) {
+    extraRoom = px;
+    $('p-roster').style.setProperty('--day-scroll-room', px + 'px');
+  }
+  window.addEventListener('scroll', () => {
+    if (extraRoom && !selDay && document.documentElement.scrollHeight - innerHeight - extraRoom >= scrollY + 1) setRoom(0);
+  }, {passive:true});
+  window.addEventListener('scrollend', () => { autoScroll = false });
+  window.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('resize', fit);
+  window.visualViewport?.addEventListener('scroll', fit);
+  body.addEventListener('focusout', () => requestAnimationFrame(fit));
+  mobileDay.addEventListener('change', () => {
+    reset(); mount(); setRoom(0); fit(); if (S) render();
+  });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe($('navigation'));
+  mount(); fit();
+
+  function start(point, time, id) {
+    if (!mobileDay.matches || !shown || view || tour || $('app').inert || gesture) return;
+    stop();
+    gesture = {id, x:point.clientX, start:point.clientY, offset:y, moved:false, history:[[time,point.clientY]]};
+  }
+  function move(point, time) {
+    const delta = point.clientY - gesture.start;
+    if (!gesture.moved && Math.abs(delta) < 6) return;
+    gesture.moved = true;
+    y = Math.max(0, gesture.offset + delta);
+    const lastY = gesture.history.at(-1)[1], step = point.clientY - lastY;
+    if (Math.abs(step) >= 3) {
+      const direction = Math.sign(step);
+      if (gesture.direction && direction !== gesture.direction) gesture.history = gesture.history.slice(-1);
+      gesture.direction = direction;
+    }
+    gesture.history.push([time,point.clientY]);
+    while (gesture.history.length > 1 && time - gesture.history[0][0] > 85) gesture.history.shift();
+    paint();
+  }
+  function release(point, time, cancelled) {
+    const g = gesture; if (!g) return;
+    gesture = null;
+    if (!g.moved || cancelled) { speed = 0; spring(); return }
+    const [then, position] = g.history.find(sample => time - sample[0] <= 85) || [time,point.clientY];
+    speed = time > then ? 1000 * (point.clientY - position) / (time - then) : 0;
+    const projected = y + speed * .16;
+    if (speed >= -60 && projected > panel.offsetHeight / 2) {
+      if (selDay) dismissDay(); else spring();
+    } else {
+      if (!selDay) { selDay = shown; render() }
+      closing = false; spring();
+    }
+  }
+  header.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    start(e, e.timeStamp, e.pointerId);
+    if (gesture?.id === e.pointerId && header.hasPointerCapture?.(e.pointerId) === false) {
+      try { header.setPointerCapture(e.pointerId) } catch (_) { /* 合成事件沒有系統指標 */ }
+    }
+  });
+  header.addEventListener('pointermove', e => { if (gesture?.id === e.pointerId) move(e,e.timeStamp) });
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+    header.addEventListener(type, e => { if (gesture?.id === e.pointerId) release(e,e.timeStamp,type !== 'pointerup') });
+  }
+  // 內容可原生捲動。從頂端往下拉才交給面板，選單和其他表單保留系統手勢。
+  body.addEventListener('touchstart', e => {
+    if (e.touches.length === 1 && body.scrollTop <= 0 && !e.target.closest('select,input,textarea,label'))
+      start(e.touches[0],e.timeStamp,'touch');
+  }, {passive:true});
+  body.addEventListener('touchmove', e => {
+    if (gesture?.id !== 'touch') return;
+    const point = e.touches[0], dy = point.clientY - gesture.start;
+    if (!gesture.moved && (dy < -5 || Math.abs(point.clientX - gesture.x) > Math.abs(dy) + 5 || e.touches.length !== 1)) {
+      release(point,e.timeStamp,true); return;
+    }
+    if ((dy >= 6 || gesture.moved) && e.cancelable) {
+      e.preventDefault(); move(point,e.timeStamp);
+    }
+  }, {passive:false});
+  for (const type of ['touchend','touchcancel']) body.addEventListener(type, e => {
+    if (gesture?.id === 'touch') release(e.changedTouches[0],e.timeStamp,type === 'touchcancel');
+  });
+  return {renderDay, fitBeside, revealWeek, reset};
+})();
+
+function dismissDay() {
+  const date = selDay;
+  calendarEditor = null; selDay = ''; render();
+  const cell = $('days').querySelector('[data-date="' + date + '"]');
+  cell?.focus({preventScroll:true});
+  if (!mobileDay.matches) cell?.scrollIntoView({block:innerWidth < 960 ? 'center' : 'nearest'});
+}
+
+function renderSelectedDay(today) {
+  const header = $('dayh'), body = $('dayd');
+  dayPanel.renderDay(selDay, () => {
+    header.hidden = body.hidden = !selDay;
+    // 輪詢期間保留原生選單的節點、焦點與開啟位置。儲存、切日和撤權仍立即重畫。
+    if (selDay && calendarEditor && S.editor && calendarEditor.date === selDay &&
+        !calendarEditor.saving && body.contains(document.activeElement) && document.activeElement.matches('select')) return;
+    header.replaceChildren(); body.replaceChildren();
+    if (!selDay) return;
+    const close = el('button', 'x');
+    close.setAttribute('aria-label', '收起這一天'); close.append(icon('x','s'));
+    close.onclick = dismissDay;
+    header.append(el('b', null, mdw(selDay) + (selDay === today ? '・今天' : '')));
+    if (S.editor) {
+      const edit = dayEditButton(selDay, true); edit.id = 'dayEdit'; header.append(edit);
+    }
+    header.append(close);
+    if (calendarEditor && S.editor) {
+      calendarEditor.date = selDay;
+      body.append(shiftEditor(selDay, calendarEditor));
+    } else body.append(...dayRows(selDay));
+  });
+}
+
+function revealDayDetail(direct = false) {
+  if (mobileDay.matches) {
+    const cell = $('days').querySelector('.dc.sel');
+    cell?.focus({preventScroll:true});
+    dayPanel.revealWeek(cell,direct);
+    return;
+  }
   $("dayh").focus({preventScroll:true});
   $("dayh").scrollIntoView({ block: window.innerWidth < 960 ? "start" : "nearest" });
   if (window.innerWidth >= 960) $("dayd").querySelector(".find-cover")?.scrollIntoView({ block: "nearest" });
 }
-function calendarDay(ds, holiday, R, today, hasEvent) {
+// 手機沿用選樣時確認的簡稱；其餘名稱由格寬截斷，明細與朗讀永遠使用全名。
+const calendarEventAliases = new Map([
+  ['年度社區服務成果發表', '成果發表'], ['部門聚餐', '聚餐'], ['聖誕晚會', '晚會']
+]);
+function calendarEventNote(cell, names, past) {
+  cell.classList.add('evd');
+  cell.classList.toggle('event-past', past);
+  const paper = el('span', 'event-paper');
+  paper.setAttribute('aria-hidden', 'true');
+  const lines = el('span', 'event-lines');
+  for (const name of names) {
+    const line = el('span', 'event-copy');
+    line.title = name;
+    line.append(el('span', 'event-wide', name));
+    const short = calendarEventAliases.get(name);
+    if (short) {
+      line.classList.add(name.length > 6 ? 'phone-alias' : 'narrow-alias');
+      line.append(el('span', 'event-short', short));
+    }
+    lines.append(line);
+  }
+  cell.append(paper, lines);
+}
+
+function calendarDay(ds, holiday, R, today, eventNames) {
   const ka = dkey(ds, 'am'), kp = dkey(ds, 'pm');
   const ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp;
   const w = (ma && waiting(ka)) || (mp && waiting(kp));
@@ -1059,7 +1368,6 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
       c.append(label);
     }
   }
-  if (hasEvent) c.classList.add('evd');
   const nm = el('span', 'nms');
   for (const [shift, k] of [['am', ka], ['pm', kp]]) {
     const x = el('span', 'nm' + (R[k] === me ? ' mine' : ''));
@@ -1068,23 +1376,25 @@ function calendarDay(ds, holiday, R, today, hasEvent) {
     nm.append(x);
   }
   c.append(nm);
+  if (eventNames?.length) calendarEventNote(c, eventNames, ds < today);
   c.setAttribute('data-date', ds);
-  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (R[ka] || '無') + '，晚班 ' + (R[kp] || '無') + (hasEvent ? '，有活動' : '') + (holiday ? '，' + festivalName(holiday, true) : ''));
+  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (R[ka] || '無') + '，晚班 ' + (R[kp] || '無') + (eventNames?.length ? '，活動：' + eventNames.join('、') : '') + (holiday ? '，' + festivalName(holiday, true) : ''));
   if (ds === today) c.setAttribute('aria-current', 'date');
   c.setAttribute('aria-pressed', String(ds === selDay));
   c.onclick = () => {
     highlightedHoliday = '';
     ym = ds.slice(0, 7);
     selDay = selDay === ds ? '' : ds;
+    if (selDay && mobileDay.matches) dayPanel.fitBeside(c);
     if (!selDay) calendarEditor = null;
     render();
-    if (selDay) revealDayDetail();
+    if (selDay) revealDayDetail(true);
     else $('days').querySelector('[data-date="' + ds + '"]')?.focus({preventScroll:true});
   };
   return c;
 }
 
-function renderHolidayCalendar(days, R, today, lead, nDays, eventDates) {
+function renderHolidayCalendar(days, R, today, lead, nDays) {
   calendarAsOf = today;
   const first = ym + '-01', last = ym + '-' + nDays;
   const holidays = (S.holidays || []).filter(h => h.start <= last && first <= h.end).sort((a, b) => a.start.localeCompare(b.start));
@@ -1094,8 +1404,13 @@ function renderHolidayCalendar(days, R, today, lead, nDays, eventDates) {
   const length = normalLength + (holidays.some(h => Date.parse(h.end) > gridEnd) ? 7 : 0);
   const dates = Array.from({length}, (_, i) => moveCalendarDate(first, i - lead));
   const marks = dates.map(ds => holidays.find(h => h.start <= ds && ds <= h.end));
+  const eventsByDate = new Map();
+  for (const event of S.events || []) {
+    if (!eventsByDate.has(event.date)) eventsByDate.set(event.date, []);
+    eventsByDate.get(event.date).push(event.name);
+  }
   const cells = dates.map((ds, i) => {
-    if (ds.slice(0, 7) === ym || marks[i]) return calendarDay(ds, marks[i], R, today, eventDates.has(ds));
+    if (ds.slice(0, 7) === ym || marks[i]) return calendarDay(ds, marks[i], R, today, eventsByDate.get(ds));
     const blank = el('div', 'cal-blank');
     blank.setAttribute('aria-hidden', 'true');
     return blank;
@@ -1124,7 +1439,9 @@ function renderHolidayCalendar(days, R, today, lead, nDays, eventDates) {
       i = end - 1;
     }
   }
+  const focusedDate = document.activeElement.closest?.('#days .dc')?.dataset.date;
   days.replaceChildren(...cells, ...ranges);
+  if (focusedDate) days.querySelector('[data-date="' + focusedDate + '"]')?.focus({preventScroll:true});
   renderHolidayCards(holidays, today);
   showHolidayHighlight();
 }
@@ -1165,8 +1482,11 @@ function shiftDayLink(k, className) {
     selDay = date;
     render();
     const cell = $('days').querySelector('[data-date="' + date + '"]');
-    cell.focus({preventScroll:true});
-    cell.scrollIntoView({block:'center', inline:'nearest'});
+    if (mobileDay.matches) revealDayDetail();
+    else {
+      cell.focus({preventScroll:true});
+      cell.scrollIntoView({block:'center', inline:'nearest'});
+    }
   };
   return link;
 }
@@ -1227,7 +1547,6 @@ function render() {
   const R = roster(), monthKeys = rosterKeys().filter(k => k.slice(0, 7) === ym), mk = monthKeys.filter(k => R[k] === me), today = todayStr(), mo = +ym.slice(5), y = +ym.slice(0, 4), firstDay = dateOf(ym + '-01');
   const monthEnd = new Date(firstDay); monthEnd.setMonth(monthEnd.getMonth() + 1, 0);
   const nDays = monthEnd.getDate();
-  const eventDates = new Set((S.events || []).map(e => e.date));
   $("title").textContent = y + " 年 " + mo + " 月"; $("sub").textContent = me + "・這個月 " + mk.length + " 班" + (monthKeys.length ? "" : "・尚未排班");
   const emptyImport = $('emptyMonthImport');
   emptyImport.hidden = !!monthKeys.length || !canImportRoster();
@@ -1271,27 +1590,9 @@ function render() {
   $("calView").hidden = false; $("listView").hidden = true;
   const days = $("days");
   const lead = (firstDay.getDay() + 6) % 7;
-  renderHolidayCalendar(days, R, today, lead, nDays, eventDates);
+  renderHolidayCalendar(days, R, today, lead, nDays);
 
-  // 選到的那一天
-  const dh = $("dayh"), dd = $("dayd"); dh.replaceChildren(); dd.replaceChildren(); dh.hidden = dd.hidden = !selDay;
-  if (selDay) { const xb = el("button", "x"); xb.setAttribute("aria-label", "收起這一天"); xb.innerHTML = '<svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; xb.onclick = () => {
-    const date = selDay;
-    calendarEditor = null; selDay = ""; render();
-    const cell = Array.from(days.children).find(n => n.getAttribute('data-date') === date);
-    cell?.focus({preventScroll:true});
-    cell?.scrollIntoView({block:window.innerWidth < 960 ? 'center' : 'nearest'});
-  };
-    dh.append(el("b", null, mdw(selDay) + (selDay === today ? "・今天" : "")));
-    if (S.editor) {
-      const edit = dayEditButton(selDay, true);
-      edit.id = "dayEdit";
-      dh.append(edit);
-    }
-    dh.append(xb);
-    if (calendarEditor && S.editor) dd.append(shiftEditor(selDay, calendarEditor));
-    else dayRows(selDay).forEach(r => dd.append(r));
-  }
+  renderSelectedDay(today);
 
   // 換班紀錄
   const log = $("log"); log.replaceChildren(); const inM = k => k.slice(0, 7) === ym;
@@ -2351,7 +2652,7 @@ function drawSwap(sb, v, head) {
   }
 }
 
-/* ---------- 投票點餐 ---------- */
+/* ---------- 投票區 ---------- */
 let communityHistory = false;
 const communityViews = ['addPoll', 'addOrder', 'poll', 'order', 'orderEdit', 'copyOrder'];
 const communityClock = new Intl.DateTimeFormat('en-GB', {
@@ -2420,9 +2721,7 @@ function renderCommunity() {
   page.replaceChildren();
   if (!live.length) {
     const empty = el('div', 'community-empty');
-    empty.append(icon('poll'), el('b', '', '目前沒有進行中的投票或點餐'));
-    empty.append(el('span', '', past.length ? '之前的投票和訂單可以在下方查看。' :
-      S.editor ? '用上方的按鈕發起第一筆。' : '同事發起後，就能在這裡投票或點餐。'));
+    empty.append(el('b', '', '目前沒有進行中的投票'));
     page.append(empty);
   } else {
     for (const done of [false, true]) {
@@ -3193,6 +3492,10 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && view && !busy && !sheet.inert) {
     event.preventDefault();
     close();
+  } else if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented && mobileDay.matches &&
+      selDay && tab === 'roster' && !view && !$('app').inert) {
+    event.preventDefault();
+    dismissDay();
   }
 });
 try { tab = sessionStorage.getItem("dutyTab") || "roster" } catch (e) { }
@@ -3601,7 +3904,7 @@ function tourSteps(state) {
     steps.push({id, tab, title, body, selector, ripple, since});
   }
   add('welcome', 'roster', '從 LINE 群組開值班表', '不用註冊。第一次點連結或卡片，選自己的名字等澤君核准。', '#title');
-  add('next', 'roster', '你的下一班', '點這張卡片，就會跳到月曆上的那一天，展開當天的早晚班。', '#next .next');
+  add('next', 'roster', '你的下一班', '點這張卡片，可在月曆選取那一天，查看早晚班。', '#next .next');
   add('calendar', 'roster', '在月曆找自己的班', '太陽是早班，月亮是晚班。藍色的是你的班。', '#days .dc.me');
   add('day', 'roster', '點日期，看誰值班', '早晚班人名都在這。點「分享值班提醒」就能選日期傳到群組。', '#dayd', true);
   add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .pick-colleagues .row', true);
@@ -3610,7 +3913,7 @@ function tourSteps(state) {
   add('holiday', 'roster', '看看哪幾天放假', '月曆上方的卡片寫了假期日期，點一下，月曆會標出那幾天。', '#holidayFeature .fest-card', true);
   add('months', 'roster', '看上個月或下個月', '左右箭頭切換月份。看其他月份時，按「本月」就能回來。', '#mon');
   add('board', 'board', '公告和活動都在這裡', '點公告看店裡的通知，點活動看時間和地點。', '#p-board h1');
-  add('community', 'community', '還有什麼要回？', '沒投的票、還沒點的餐，都在「待你回覆」。點進去就能選。', '#communityList .community-heading-list');
+  add('community', 'community', '投票區', '沒投的票、還沒點的餐，都在「待你回覆」。點進去就能選。', '#communityList .community-heading-list');
   add('wish', 'wish', '想跟澤君說什麼', '點「我要許願」寫下來，只有澤君看得到。回覆也在這一頁。', '#wishBtn');
 
   if (state.editor) {
@@ -3830,7 +4133,7 @@ const tourPresentation = (() => {
         ? r.left - container.left - (p.clientWidth - r.width) / 2 : 0;
       if (top || left) p.scrollBy({top, left, behavior});
     }
-    if (target.closest('#navigation,#sheet')) return;
+    if (target.closest('#navigation,#sheet') || (mobileDay.matches && target.closest('#dayDetail'))) return;
     const r = target.getBoundingClientRect(), d = dimensions;
     const top = d.top + 5;
     const bottom = innerWidth < 960 ? Math.min(d.bottom, $('navigation').getBoundingClientRect().top - 5) : d.bottom;
@@ -3860,6 +4163,10 @@ const tourPresentation = (() => {
       below:[horizontal, y + h + gap, d.bottom - (y + h + gap + d.h)],
       above:[horizontal, y - gap - d.h, y - gap - d.h - d.top]
     };
+    if (mobileDay.matches && target.closest('#dayDetail')) {
+      const abovePanel = $('dayDetail').getBoundingClientRect().top - gap - d.h;
+      return [x, y, w, h, horizontal, clamp(abovePanel, d.top, d.bottom - d.h)];
+    }
     const order = innerWidth >= 960 ? ['right','left','below','above'] : ['below','above','right','left'];
     const choice = order.find(side => sides[side][2] >= 0) ||
       order.reduce((best, side) => sides[side][2] > sides[best][2] ? side : best);

@@ -199,9 +199,6 @@ button.grow:active,.gc:active{background:var(--fill)}
   .nm.mine.wait{background:var(--orange)}
   .cal+.key{display:block}
 }
-/* 有活動的日子：日期變成淡紅圓底＋紅色粗字（今天是實心紅圓，兩個分得出來），不寫字 */
-.dc.evd .n{background:rgba(255,59,48,.15)!important;color:var(--red)!important;font-weight:700!important;box-shadow:none!important}
-.dc.evd.today .n{background:var(--red)!important;color:#fff!important;box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--red)!important}
 /* 修改班表 */
 .seg.big{padding:3px;border-radius:14px;grid-auto-columns:minmax(0,1fr)}
 .seg.big button{min-height:64px;height:auto;min-width:0;padding:6px;border-radius:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
@@ -364,7 +361,7 @@ body.stale #app,body.stale #navigation{filter:grayscale(1);pointer-events:none}
 @media (prefers-reduced-motion:reduce){ .sheet,.scrim,.btn,.act{transition:opacity .2s ease} .sheet{transform:none;opacity:0;pointer-events:none} .sheet.on{opacity:1;pointer-events:auto} }
 @media (prefers-reduced-transparency:reduce){ .tabs{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none} }
 
-/* 投票點餐沿用分組清單：內容換行，份數與金額固定對齊，不讓手機橫向捲動。 */
+/* 投票區沿用分組清單：內容換行，份數與金額固定對齊，不讓手機橫向捲動。 */
 .community-sheet .btn,#p-community .btn{height:auto;min-height:52px;line-height:1.35;padding:12px 16px;display:flex;align-items:center;justify-content:center;white-space:normal}
 .community-actions{display:flex;flex-wrap:wrap;gap:12px}
 .community-actions>.btn{flex:1;min-width:128px}
@@ -376,7 +373,7 @@ body.stale #app,body.stale #navigation{filter:grayscale(1);pointer-events:none}
 .community-option.mine .community-track div{background:var(--accent)}
 .community-option:not(.mine) .community-track div{background:var(--label3)}
 
-/* ---- 投票點餐（1130 重做外觀）---- */
+/* ---- 投票區（1130 重做外觀）---- */
 .popts{display:flex;flex-direction:column;gap:8px}
 .popt{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 16px 10px 14px;border-radius:16px;background:var(--card);overflow:hidden;text-align:left;transition:transform .12s ease-out}
 .popt:active:not(:disabled){transform:scale(.985)}
@@ -618,9 +615,7 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 .shead h3{line-height:1.22}
 .shead p:empty{display:none}
 .empty{line-height:1.5}
-.dc.evd:not(.today) .n{color:#a32725!important;background:#ffe8e7!important}
-.dc.today .n,.dc.evd.today .n{background:#bd322f!important;color:white!important}
-.dc.evd.today .n{box-shadow:0 0 0 1px white,0 0 0 2px #bd322f!important}
+.dc.today .n{background:#bd322f!important;color:white!important}
 /* 先保留姓名和整段時間的寬度。按鈕放不下時，整組換到下一行。 */
 .day-shift{flex-wrap:wrap;row-gap:6px}
 .day-shift .shift-person{display:flex;align-items:center;gap:10px;flex:1 1 max-content;min-width:0;max-width:100%}
@@ -1122,9 +1117,9 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 }
 .dc.holiday-week>.nms{order:2;margin-top:auto}
 .dc .n,.dc .nms{position:relative;z-index:2}
-.dc:not(.today):not(.evd) .n{color:#343b44!important}
+.dc:not(.today) .n{color:#343b44!important}
 .dc.out-month .n{width:auto;max-width:100%;gap:1px}
-.dc.out-month:not(.today):not(.evd) .n{color:#464f58!important}
+.dc.out-month:not(.today) .n{color:#464f58!important}
 .dc .month-prefix{font-size:9px;font-weight:500}
 .days>.dc.sel{box-shadow:none}
 body .days>.dc.sel{background:transparent}
@@ -1159,13 +1154,58 @@ body .days>.dc.sel{background:transparent}
   .days{--fest-pad-x:clamp(6px,.65vw,14px)}
 }
 
+/* 活動月沿用 C 樣張的留白。採最小列高，多場活動或較長的節名可撐開整週。 */
+.days:has(.evd){grid-auto-rows:minmax(116px,auto);row-gap:2px}
+.days:has(.evd)>.dc{gap:1px;padding-block:3px 4px}
+.days:has(.evd) .dc>.nms{order:2;flex:none;margin-top:0;gap:1px}
+.days:has(.evd) .holiday-week::after{content:none}
+.days:has(.evd) .fest-endpoint{order:4;margin-top:auto}
+.days:has(.evd) .fest-range{z-index:0}
+.event-paper{
+  position:absolute;z-index:1;inset:2px 1px;border-radius:6px;pointer-events:none;background:#fbefcd;
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%);
+}
+.event-paper::after{content:"";position:absolute;top:0;right:0;width:10px;height:10px;border-bottom-left-radius:2px;background:#c49744}
+.in-holiday .event-paper{background:rgba(249,224,152,.52)}
+.event-past .event-paper{background:#efeeeb}
+.in-holiday.event-past .event-paper{background:rgba(226,224,219,.56)}
+.event-past .event-paper::after{background:#a7a49d}
+.event-lines{
+  position:relative;z-index:2;order:3;display:flex;flex:none;flex-direction:column;align-items:center;
+  gap:1px;width:100%;min-width:0;padding-inline:1px;pointer-events:none;
+}
+.event-copy{display:block;min-width:0;max-width:100%;color:#5e4218;font-size:11px;font-weight:650;line-height:14px}
+.event-past .event-copy{color:#514e48}
+.event-wide,.event-short{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.event-short{display:none}
+@media(max-width:959.98px){
+  .event-copy.phone-alias .event-wide{display:none}
+  .event-copy.phone-alias .event-short{display:block}
+  .days:has(.evd) .fest-endpoint{justify-content:center;align-self:center;margin-inline:0;width:100%}
+}
+@media(max-width:359px){
+  .event-copy.narrow-alias .event-wide{display:none}
+  .event-copy.narrow-alias .event-short{display:block}
+  .event-copy.phone-alias{font-size:10.5px}
+}
+@media(min-width:960px){
+  .days:has(.evd){grid-auto-rows:minmax(154px,auto);row-gap:0}
+  .days:has(.evd)>.dc{gap:2px;padding-block:7px 8px}
+  .days:has(.evd) .dc>.nms{gap:4px}
+  .event-paper{inset:3px;border-radius:7px;clip-path:polygon(0 0,calc(100% - 15px) 0,100% 15px,100% 100%,0 100%)}
+  .event-paper::after{width:15px;height:15px}
+  .event-lines{align-items:flex-start;padding:0}
+  .event-copy{font-size:13px;line-height:17px}
+  .event-wide{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+}
+
 /* 下一班的倒數是文字；日期編輯作用於整天的早晚兩列。 */
 .next .when{background:transparent;padding:0;color:var(--label2);font-weight:500}
 .next:has(+details){padding-bottom:0}
 @media(prefers-reduced-motion:reduce){.more .chev{transition:none}}
 .shift-editor{display:grid;gap:12px}
-#dayd>.shift-editor{padding:12px var(--card-inset)}
-#dayd .community-select{background-color:var(--group-fill)}
+.day-detail .day-body>.shift-editor{padding:12px var(--card-inset)}
+.day-body .community-select{background-color:var(--group-fill)}
 .dayh{gap:4px}
 .dayh .day-edit{margin-inline-start:auto}
 .dayh b{min-width:0}
@@ -1222,6 +1262,55 @@ body .days>.dc.sel{background:transparent}
   #tourLayer.tour-soften :is(#tourBubble,#tourRing,#tourHole,#tourRipple){opacity:0;transition-duration:65ms}
 }
 @media(prefers-contrast:more){#tourBubble{outline:2px solid currentColor}.tour-meta,#tourSkip{color:var(--label)}}
+</style><style id="mobile-day-panel">
+@media (width < 600px) {
+  .tabs {bottom:var(--day-browser-inset,0px)}
+  .tabs button {flex:1 1 0;min-width:0;padding-inline:0}
+  #p-roster {padding-bottom:var(--day-scroll-room,0px);overflow-anchor:none}
+  .day-clip {
+    position:fixed;inset:0 0 auto;height:var(--day-dock-height,calc(100% - 57px - env(safe-area-inset-bottom,0px)));
+    z-index:14;overflow:hidden;pointer-events:none;transform:translateZ(0)
+  }
+  .day-detail {
+    position:fixed;inset-inline:0;bottom:0;pointer-events:auto;
+    width:100%;max-width:520px;margin-inline:auto;max-height:50vh;max-height:var(--day-max-height,50dvh);
+    gap:0;padding:0 max(12px,env(safe-area-inset-right)) 3px max(12px,env(safe-area-inset-left));
+    background:#fff;border:1px solid rgba(75,83,96,.15);border-bottom:0;border-radius:20px 20px 0 0;
+    box-shadow:0 -5px 20px rgba(28,39,55,.13);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)
+  }
+  .day-detail::after {
+    content:"";position:absolute;inset:100% -1px auto;height:50vh;background:inherit;pointer-events:none
+  }
+  .day-detail .dayh {
+    position:relative;flex:none;min-height:54px;padding:8px 0 1px;gap:4px;
+    touch-action:none;user-select:none;-webkit-user-select:none
+  }
+  .day-detail .dayh::before {
+    content:"";position:absolute;top:5px;left:50%;width:30px;height:4px;
+    transform:translateX(-50%);border-radius:4px;background:#bfc3c9;pointer-events:none
+  }
+  .day-detail .dayh .x {flex:none}
+  .day-detail .dayh b {font-size:1rem}
+  .day-detail .day-body {
+    flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;
+    border-radius:0;box-shadow:none;border-top:1px solid var(--sep);background:transparent
+  }
+  .day-detail .day-body .row {padding-inline:4px}
+  .day-detail :is(.act,.x,select) {min-width:44px;min-height:44px}
+  .day-detail .shift-editor {padding:8px 4px}
+  .day-echo {
+    position:absolute;top:0;inset-inline:0;display:flex;flex-direction:column;
+    padding:0 max(12px,env(safe-area-inset-right)) 3px max(12px,env(safe-area-inset-left));pointer-events:none
+  }
+  body.stale #app {filter:none}
+  body.stale #app .page>:not(.day-detail),body.stale .day-detail {filter:grayscale(1)}
+}
+@media (width < 600px) and (prefers-reduced-transparency:reduce) {
+  .day-detail {background:#fff;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media (width < 600px) and (prefers-contrast:more) {
+  .day-detail {border-color:#5e626b;background:#fff}
+}
 </style></head><body>
 <div class="app" id="app" inert>
   <!-- 班表 -->
@@ -1238,11 +1327,11 @@ body .days>.dc.sel{background:transparent}
       <div id="calView" class="sec">
         <div id="holidayFeature"></div>
         <div class="group cal"><div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div><div class="days" id="days"></div></div>
-        <p class="key">上排是早班，下排是晚班，紅色日期有活動。點日期看當天值班，再點一次收起。</p>
+        <p class="key">上排是早班，下排是晚班，摺角便箋標示活動。點日期看當天值班，再點一次收起。</p>
       </div>
       <div id="listView" class="group" hidden></div>
     </section>
-    <div class="day-detail" id="dayDetail"><div class="dayh" id="dayh" tabindex="-1" hidden></div><div class="group" id="dayd" hidden></div></div>
+    <div class="day-detail" id="dayDetail"><div class="dayh" id="dayh" tabindex="-1" hidden></div><div class="group day-body" id="dayd" hidden></div></div>
     <section class="sec" id="logSecMine"><button id="logToggle" class="fold" type="button"></button><div id="log" class="group" hidden></div></section>
   </div>
   <!-- 公告 -->
@@ -1251,10 +1340,10 @@ body .days>.dc.sel{background:transparent}
     <section class="sec"><h2><span>公告</span><button id="addNoteBtn" type="button" aria-label="新增公告" hidden>新增公告</button></h2><div id="notes" class="group"></div></section>
     <section class="sec"><h2><span>活動</span><button id="addEventBtn" type="button" aria-label="新增活動" hidden>新增活動</button></h2><div id="events" class="group"></div></section>
   </div>
-  <!-- 投票與點餐 -->
+  <!-- 投票區 -->
   <div class="page" id="p-community" hidden>
     <div class="head community-head">
-      <div><h1>投票點餐</h1><p id="communitySummary"></p></div>
+      <div><h1>投票區</h1><p id="communitySummary"></p></div>
       <div id="communityCreate" class="cnews"></div>
     </div>
     <div id="communityList" class="community-live"></div>
@@ -1305,7 +1394,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=54"></script>
-<script src="parse.js?v=54"></script>
-<script src="app.js?v=54"></script>
+<script src="config.js?v=55"></script>
+<script src="parse.js?v=55"></script>
+<script src="app.js?v=55"></script>
 </body></html>
