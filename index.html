@@ -1174,11 +1174,51 @@ body:not(.editing) .days>.dc.sel{background:transparent}
 @media(min-width:1024px){
   .days{--fest-pad-x:clamp(6px,.65vw,14px)}
 }
+</style><style id="tour-style">
+.tour-heading{display:flex;align-items:center;justify-content:flex-start;gap:12px}
+#tourLaunch{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:44px;min-width:44px;padding:0 6px;border-radius:10px;color:var(--button-blue);font-size:.9375rem;font-weight:500;white-space:nowrap}
+#tourLaunch .ic{width:17px;height:17px}
+#tourLaunch:hover{background:var(--accent-soft)}
+@media(max-width:600px){
+  #p-roster>.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px}
+  .roster-head-copy{display:contents}
+  .tour-heading{grid-area:1/1/2/3;justify-content:space-between;gap:6px}
+  #p-roster #sub{grid-area:2/1;margin-top:0}
+  #mon{grid-area:2/2}
+  #emptyMonthImport{grid-area:3/1;justify-self:start}
+}
+#tourLayer{position:fixed;inset:0;z-index:65;overflow:hidden;overscroll-behavior:contain;touch-action:none;isolation:isolate;opacity:0;transition:opacity 160ms ease-out;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+#tourLayer.tour-visible{opacity:1}
+#tourLayer.tour-closing{pointer-events:auto}
+.tour-shade{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#tourRing,#tourHole{transform-origin:0 0;transform-box:view-box}
+#tourBubble{position:absolute;left:0;top:0;width:min(22rem,calc(100% - 20px));padding:.9rem 1rem .8rem;background:#fff;color:var(--label);border-radius:18px;box-shadow:0 0 0 1px rgba(30,44,64,.13),0 5px 12px rgba(19,30,47,.10),0 18px 48px rgba(19,30,47,.15);isolation:isolate;outline:0}
+.tour-tip{position:absolute;top:0;left:0;width:12px;height:12px;border-radius:2px;background:#fff;z-index:-1;pointer-events:none}
+.tour-meta{display:flex;align-items:center;gap:8px;font-size:.8125rem;line-height:1.2;font-weight:600;color:var(--label2);font-variant-numeric:tabular-nums}
+#tourSample{font-weight:500}
+#tourSample::before{content:"";display:inline-block;vertical-align:middle;margin-right:8px;width:1px;height:.75em;background:var(--sep)}
+#tourTitle{margin:.3rem 0 0;font-size:1.1875rem;line-height:1.3;font-weight:680;letter-spacing:-.014em}
+#tourBody{margin:.3rem 0 0;min-height:2.9em;font-size:1rem;line-height:1.45;color:#333943;overflow-wrap:anywhere}
+.tour-actions{display:flex;align-items:center;gap:4px;margin-top:.75rem}
+.tour-actions button{min-height:44px;min-width:44px;padding:0 .65rem;border-radius:11px;font-size:.9375rem;font-weight:600;line-height:1.2;text-align:center;white-space:nowrap;touch-action:manipulation;transition:transform 90ms ease-out}
+.tour-actions button:enabled:active{transform:scale(.97);filter:none}
+#tourSkip{margin-right:auto;padding-inline:4px;font-weight:500;color:var(--label2)}
+#tourBack{color:var(--button-blue)}
+#tourBack:disabled{color:#737780;opacity:.58;cursor:default}
+#tourNext{padding-inline:1rem;background:var(--button-blue);color:white}
+#tourRipple{position:absolute;left:0;top:0;width:36px;height:36px;pointer-events:none}
+#tourRipple i{display:block;height:100%;border:2px solid #367bd7;border-radius:50%;background:rgba(101,163,243,.14);opacity:0}
+@media(prefers-reduced-motion:reduce){
+  .tour-actions button:enabled:active{transform:none;opacity:.8}
+  #tourBubble,#tourRing,#tourHole,#tourRipple{transition:opacity 115ms ease-out}
+  #tourLayer.tour-soften :is(#tourBubble,#tourRing,#tourHole,#tourRipple){opacity:0;transition-duration:65ms}
+}
+@media(prefers-contrast:more){#tourBubble{outline:2px solid currentColor}.tour-meta,#tourSkip{color:var(--label)}}
 </style></head><body>
 <div class="app" id="app" inert>
   <!-- 班表 -->
   <div class="page" id="p-roster">
-    <div class="head"><div><h1 id="title" aria-live="polite">值班</h1><p id="sub"></p><button type="button" class="act" id="emptyMonthImport" hidden>匯入班表</button></div><nav class="mon" id="mon" aria-label="班表月份" hidden></nav></div>
+    <div class="head"><div class="roster-head-copy"><div class="tour-heading"><h1 id="title" aria-live="polite">值班</h1><button type="button" id="tourLaunch" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 0 1 5 .9c0 1.9-2.5 2.1-2.5 3.9m0 2.8v.1"/></svg>怎麼用</button></div><p id="sub"></p><button type="button" class="act" id="emptyMonthImport" hidden>匯入班表</button></div><nav class="mon" id="mon" aria-label="班表月份" hidden></nav></div>
     <div class="roster-side" id="rosterSide">
       <section class="sec" id="pendSec" hidden><h2>等你核准</h2><div id="pend" class="group"></div></section>
       <section class="sec" id="inboxSec" hidden><h2>有人想跟你換班</h2><div id="inbox" class="sec"></div></section>
@@ -1240,7 +1280,22 @@ body:not(.editing) .days>.dc.sel{background:transparent}
 </div>
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="config.js?v=50"></script>
-<script src="parse.js?v=50"></script>
-<script src="app.js?v=50"></script>
+<div id="tourLayer" role="dialog" aria-modal="true" aria-label="值班表使用教學" hidden>
+  <svg class="tour-shade" aria-hidden="true" focusable="false">
+    <defs><mask id="tourMask" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><rect width="100%" height="100%" fill="white"/><rect id="tourHole" fill="black"/></mask></defs>
+    <rect width="100%" height="100%" fill="#182536" fill-opacity=".46" mask="url(#tourMask)"/>
+    <g id="tourRing" fill="none"><rect id="tourSpot" stroke="white" stroke-width="4" vector-effect="non-scaling-stroke"/><rect id="tourEdge" stroke="#327aca" stroke-width="1.75" vector-effect="non-scaling-stroke"/></g>
+  </svg>
+  <div id="tourRipple" aria-hidden="true"><i></i></div>
+  <div id="tourBubble" tabindex="-1"><i class="tour-tip" aria-hidden="true"></i>
+    <div id="tourCopy" aria-live="polite" aria-atomic="true">
+      <div class="tour-meta"><span id="tourProgress"></span><span id="tourSample" hidden>示範</span></div>
+      <h2 id="tourTitle"></h2><p id="tourBody"></p>
+    </div>
+    <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
+  </div>
+</div>
+<script src="config.js?v=51"></script>
+<script src="parse.js?v=51"></script>
+<script src="app.js?v=51"></script>
 </body></html>

@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 50;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 51;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -110,7 +110,7 @@ async function checkVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
     if (!(j.v > APP_VER) || ss.get("dutyVerTried") === String(j.v)) return;
     for (let i = 0; i < 100 && busy; i++) await new Promise(r => setTimeout(r, 150));   // 有請求在跑就等它結束再換版（不能直接跳過：背景讀取幾乎每次都同時在跑，跳過就等於永遠不更新）
-    if (busy || view || pendingShare) return;                                          // 未處理的分享與正在填的面板留到下一輪再換版
+    if (busy || view || pendingShare || tour) return;
     ss.set("dutyVerTried", String(j.v)); location.replace(location.pathname + "?v=" + j.v) } catch (e) { }
 }
 const DEV = !CFG.liffId;                      // 沒填 LIFF 編號＝本機測試模式，用網址 ?u= 當身分
@@ -118,6 +118,7 @@ const DAY = 864e5, LIMIT = 3;
 let S = null, me = "", ym = "", view = null, busy = false, skew = 0;
 let confirmedState = null, requestTail = Promise.resolve(), requestCount = 0;
 let waitingForApproval = false;
+let tour = null, manualTourScope = '';
 const pendingQuick = new Set(), quickIssues = new Map();
 let rosterRetry = null;
 const $ = id => document.getElementById(id);
@@ -298,6 +299,7 @@ async function creds() {
 function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUri: loginRedirectUri() }) }
 const pendingWrites = new Set();
 function api(action, extra, edit, onFailure, onSuccess) {
+  if (tour) return Promise.resolve(false); // 示範不經連線；背景讀取也等教學結束再恢復。
   const write = action !== 'state' && action !== 'log';
   const owner = confirmedState?.wishScope || me;
   const key = write && action !== 'previewDeleteMonth' && !edit && JSON.stringify([owner, action, extra]);
@@ -310,7 +312,7 @@ function api(action, extra, edit, onFailure, onSuccess) {
     return request(action, extra, edit, onFailure, onSuccess);
   }).finally(() => {
     if (key) pendingWrites.delete(key);
-    if (--requestCount === 0) { busy = false; document.body.classList.remove("busy") }
+    if (--requestCount === 0) { busy = false; document.body.classList.remove("busy"); scheduleTour() }
   });
   requestTail = result.catch(() => {});
   return result;
@@ -569,8 +571,10 @@ const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { r
 let tab = "roster", mode = "cal", selDay = "", nextOpen = false, histOpen = false, editMode = false;
 function syncInteraction() {
   const gated = !$("gate").hidden;
-  $("app").inert = $("navigation").inert = gated || !!view || document.body.classList.contains("stale");
-  $("sheet").inert = gated || !view;
+  $("app").inert = $("navigation").inert = !!tour || gated || !!view || document.body.classList.contains("stale");
+  $("sheet").inert = !!tour || gated || !view;
+  $("tourLaunch").hidden = !confirmedState?.wishScope || gated || document.body.classList.contains("stale");
+  if (!gated && !view && !tour && confirmedState?.wishScope) scheduleTour();
 }
 function gate(title, text, list) { $("gate").hidden = false; syncInteraction(); $("gt").textContent = title; $("gp").textContent = text || ""; const g = $("gl"), b = $("gb"); g.replaceChildren(); b.replaceChildren(); g.hidden = b.hidden = true;
   (list || []).forEach(x => { if (x.classList.contains("btns")) { b.hidden = false; [...x.children].forEach(c => b.append(c)) } else { g.hidden = false; g.append(x) } }) }
@@ -615,6 +619,8 @@ function readPublicCache() {
 }
 function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "editBar", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
+  if (tour) endTour(false);
+  manualTourScope = '';
   S = confirmedState = null; me = ''; ym = ''; selDay = ''; highlightedHoliday = holidayCardSignature = ''; rosterRetry = null;
   pendingQuick.clear(); quickIssues.clear();
   close(); wipePrivate();
@@ -622,6 +628,7 @@ function clearMemberState() {
   toast("");
 }
 function apply(j, fromCache = false) {
+  if (tour) endTour(false); // 確認的新狀態（含權限異動）取代當前示範。
   waitingForApproval = j.need === 'wait';
   const identityChanged = j.need || (me && (j.me !== me || j.wishScope !== confirmedState?.wishScope));
   const adminSheet = view && ['members', 'fixname', 'role', 'log', 'addEvent', 'addNote', 'del'].includes(view.t);
@@ -654,6 +661,7 @@ function apply(j, fromCache = false) {
     ym = months.find(month => month >= current) || months[months.length - 1] || current;
   }
   if (!followSharedLink()) render();
+  if (!fromCache) scheduleTour();
 }
 
 /* ---------- 畫面 ---------- */
@@ -1753,7 +1761,7 @@ function renderRosterMenu() {
     list.append(undo);
   }
   if (!canManageMonths()) return;
-  const months = scheduledMonths();
+  const months = scheduledMonths(tour ? S.roster : undefined);
   if (months.length) {
     const remove = row('', [main('刪除某個月的班表'), chev()], () => {
       const v = { t: 'rosterDelete', month: months.includes(ym) ? ym : '' };
@@ -1777,8 +1785,8 @@ function renderRosterMenu() {
 function canManageMonths() {
   return canImportRoster() && Object.prototype.hasOwnProperty.call(S, 'lastDeletion');
 }
-function scheduledMonths() {
-  const entries = Object.entries(confirmedState?.roster || {});
+function scheduledMonths(source = confirmedState?.roster) {
+  const entries = Object.entries(source || {});
   return Array.from(new Set(entries.filter(([, name]) => name).map(([k]) => k.slice(0, 7)))).sort();
 }
 function monthTitle(month) { return month.slice(0, 4) + ' 年 ' + Number(month.slice(5)) + ' 月' }
@@ -3431,6 +3439,538 @@ async function shareRecord(type, record) {
   } finally { sharingRecord = false }
 }
 
+/* ---------- 使用教學 ---------- */
+// 各步的條件與正式功能使用同一份後端權限。since 留給只介紹新版功能的播放清單。
+function tourSteps(state) {
+  if (!state?.me || state.need) return [];
+  const steps = [];
+  function add(id, tab, title, body, selector, ripple = false) {
+    steps.push({id, tab, title, body, selector, ripple, since: 1});
+  }
+  add('welcome', 'roster', '從 LINE 群組開值班表', '不用註冊。第一次點連結或卡片，選自己的名字等澤君核准。', '#title');
+  add('next', 'roster', '你的下一班', '哪天值班、幾點開始都在這裡。點「查看這班」看當天安排。', '#next .next');
+  add('calendar', 'roster', '在月曆找自己的班', '太陽是早班，月亮是晚班。藍色的是你的班。', '#days .dc.me');
+  add('day', 'roster', '點日期，看誰值班', '早晚班人名都在這。點「分享值班提醒」就能選日期傳到群組。', '#dayd', true);
+  add('swap', 'roster', '想跟同事換班', '點自己的班，按「換班」選同事。對方挑一班就換好了。', '#sb .group .row', true);
+  add('cover', 'roster', '有人在找代班', '有人找代班時，班表上方會列出來。有空就按「我可以」再確認。', '#covers .row', true);
+  add('holiday', 'roster', '看看哪幾天放假', '月曆上方的卡片寫了假期日期，點一下，月曆會標出那幾天。', '#holidayFeature .fest-card', true);
+  add('months', 'roster', '看上個月或下個月', '左箭頭往前一個月，右箭頭往後。按「本月」回來。', '#mon');
+  add('board', 'board', '公告和活動都在這裡', '點公告看店裡的通知，點活動看時間和地點。', '#p-board h1');
+  add('community', 'community', '還有什麼要回？', '沒投的票、還沒點的餐，都在「待你回覆」。點進去就能選。', '#communityList .community-heading-list');
+  add('wish', 'wish', '想跟澤君說什麼', '點「我要許願」寫下來，只有澤君看得到。回覆也在這一頁。', '#wishBtn');
+
+  if (state.editor) {
+    add('edit', 'roster', '直接改班表', '按「開始修改」，點日期選早班或晚班，再選要值班的人。', '#editBar button');
+    if (Array.isArray(state.rosterNames)) {
+      add('import', 'admin', '從 Excel 匯入班表', '點「選擇班表」，先預覽再確認。匯入後可以還原。', '#rosterImportOpen');
+      if (Object.prototype.hasOwnProperty.call(state, 'lastDeletion')) {
+        add('deleteMonth', 'admin', '刪掉整個月的班表', '先選月份，看清楚會刪幾班，再確認。剛刪的月份可以還原。', '#rosterDeleteOpen');
+      }
+    }
+    if (Number.isInteger(state.reminderRev)) {
+      add('reminders', 'admin', '改值班提醒的內容', '點「編輯提醒清單」，改好後儲存。下次分享就用新內容。', '#dayReminderEdit');
+    }
+    if (state.holidayEditor) {
+      add('manageHolidays', 'admin', '新增或修改假期', '點「管理假期」加新的假期，或點已有的假期改日期。', '#holidayManage');
+    }
+    add('create', 'community', '請大家投票或點餐', '點「發起投票」列選項，或點「發起點餐」填菜單。', '#communityCreate');
+  }
+  if (state.admin) {
+    add('approve', 'admin', '核准新同事', '在「等你核准」看名字和 LINE 暱稱。確認是本人再按「核准」。', '#adminPend .row');
+    add('members', 'admin', '查看同事的權限', '點「成員名單」找到同事，按名字旁的「權限」就能改。', '#adminLog .row:first-child');
+    add('log', 'admin', '查誰改過班表', '點「操作紀錄」看誰在什麼時候改了班，最新一筆在最上面。', '#adminLog .row:last-child');
+    if (Array.isArray(state.wishes)) {
+      add('reply', 'wish', '回覆同事的願望', '點願望旁的「回覆」，對方會在「我許的願」看到。', '#wishList .note .act');
+    }
+  }
+  add('howto', 'roster', '想再看一次教學', '回到班表，點標題旁的「怎麼用」，就能再走一次。', '#tourLaunch');
+  return steps;
+}
+
+// 所有範例只供這一次同步繪圖。只用實際的畫面元件，不呼叫業務動作或儲存頁籤。
+function showTourStep(step, session) {
+  if (!session.tourOrigin) {
+    session.tourOrigin = {tab, ym, selDay, nextOpen, editMode, highlightedHoliday,
+      scrollX: window.scrollX, scrollY: window.scrollY,
+      holidayScroll: $('holidayFeature').firstElementChild?.scrollLeft || 0, account: S.wishScope};
+  }
+  const origin = session.tourOrigin;
+  if (session.demoView && view === session.demoView) {
+    view = null;
+    sheet.classList.remove('on');
+    scrim.classList.remove('on');
+    syncInteraction();
+  }
+  session.demoView = null;
+  const previous = document.querySelector('[data-tour-step-target]');
+  previous?.removeAttribute('data-tour-step-target');
+  session.sample = false;
+  const live = S, previousRetry = rosterRetry;
+  const preview = {...live};
+  tab = step.tab;
+  ym = origin.ym;
+  selDay = '';
+  nextOpen = editMode = false;
+  highlightedHoliday = '';
+  let keyToShow = '';
+  let holidayStart = '';
+  const sampleName = me === '示範同事' ? '示範夥伴' : '示範同事';
+  try {
+    S = preview;
+    // 日期明細與換班選人優先用本人未結束的班。尚未排班也能看到操作的位置。
+    if (['next', 'calendar', 'day', 'swap'].includes(step.id)) {
+      const future = myKeys().filter(k => !shiftEnded(k));
+      const available = step.id === 'swap' ? future.filter(k => !waiting(k)) : future;
+      keyToShow = available.find(k => k.startsWith(ym + '-')) || available[0];
+      if (!keyToShow || (step.id === 'swap' && !rosterKeys().some(k => ok(keyToShow, k)))) {
+        const first = moveCalendarDate(todayStr(), 1);
+        keyToShow = first + '|am';
+        preview.roster = {
+          [keyToShow]: me, [first + '|pm']: sampleName,
+          [moveCalendarDate(first, 2) + '|am']: sampleName
+        };
+        preview.reqs = []; preview.covers = []; preview.busySlots = [];
+        session.sample = true;
+      }
+      if (step.id === 'day' && !session.sample) {
+        // 優先示範同月份早晚班都有人的平日，兩班人名與分享入口可放在一起讀。
+        const month = keyToShow.slice(0,7);
+        const eventDays = new Set((preview.events || []).map(event => event.date));
+        const plainDay = available.find(k => k.startsWith(month) && roster()[other(k)] &&
+          !holidayOn(k.slice(0,10)) && !eventDays.has(k.slice(0,10)));
+        if (plainDay) keyToShow = plainDay;
+      }
+      if (step.id !== 'next') ym = keyToShow.slice(0, 7);
+      if (step.id === 'day' || step.id === 'swap') selDay = keyToShow.slice(0, 10);
+    }
+    if (step.id === 'cover') {
+      const entry = preview.covers.find(c => c.state === 'open' && c.from !== me &&
+        roster()[c.k] === c.from && !shiftEnded(c.k) && canCover(me, c.k));
+      if (!entry) {
+        const date = moveCalendarDate(todayStr(), 2);
+        const coverKey = date + '|am';
+        preview.roster = {...preview.roster, [coverKey]: sampleName, [date + '|pm']: ''};
+        preview.covers = [{id:'tour-cover', k:coverKey, from:sampleName, state:'open'}];
+        session.sample = true;
+      }
+    }
+    if (step.id === 'holiday') {
+      const sorted = (preview.holidays || []).slice().sort((a,b) => a.start.localeCompare(b.start));
+      const holiday = sorted.find(h => h.start.slice(0,7) <= ym && ym <= h.end.slice(0,7)) ||
+        sorted.find(h => h.start.slice(0,7) > ym) || sorted[sorted.length - 1];
+      if (holiday) {
+        if (ym < holiday.start.slice(0,7) || ym > holiday.end.slice(0,7)) ym = holiday.start.slice(0,7);
+        holidayStart = holiday.start;
+      } else {
+        holidayStart = ym + '-12';
+        preview.holidays = [{name:'示範連假', start:holidayStart, end:ym + '-14', icon:'flag'}];
+        session.sample = true;
+      }
+      highlightedHoliday = ym + '/' + holidayStart;
+    }
+    if (step.id === 'community' && !(preview.polls || []).some(x => !x.closed && !x.voted) &&
+        !(preview.orders || []).some(x => !x.closed && !x.ordered)) {
+      preview.polls = [...(preview.polls || []),
+        {id:'tour-poll', title:'店聚哪天方便？（示範）', at:now(), until:0, voters:0, voted:false}];
+      session.sample = true;
+    }
+    if (step.id === 'approve' && !preview.pending?.length) {
+      preview.pending = [{name:sampleName, nick:'新同事', sub:'tour-member'}];
+      session.sample = true;
+    }
+    if (step.id === 'reply') {
+      // 投影畫面時也不會把同事原本的私密願望放進示範。
+      preview.wishes = [{id:'tour-wish', by:sampleName, at:'', text:'想在茶水間放一個杯架。'}];
+      session.sample = true;
+    }
+    // 用管理頁原有的按鈕示範；未確認的真實操作留到教學結束再處理。
+    if (step.id === 'import' || step.id === 'deleteMonth') {
+      if (rosterRetry) { rosterRetry = null; session.sample = true }
+      if (step.id === 'deleteMonth' && !scheduledMonths().length) {
+        preview.roster = {...live.roster, [ym + '-01|am']: sampleName};
+        session.sample = true;
+      }
+    }
+    render();
+    if (step.id === 'swap') {
+      session.demoView = {t:'pick', k:keyToShow};
+      open(session.demoView);
+    }
+    let target = document.querySelector(step.selector);
+    if (step.id === 'calendar') {
+      target = $('days').querySelector('[data-date="' + keyToShow.slice(0,10) + '"]');
+    } else if (step.id === 'cover') {
+      target = Array.from($('covers').children).find(node => node.querySelector('button'));
+    } else if (step.id === 'holiday') {
+      target = $('holidayFeature').querySelector('[data-start="' + holidayStart + '"]');
+    } else if (step.id === 'day' && target.offsetHeight > Math.min(225, window.innerHeight * .4)) {
+      target = target.querySelector('.day-share');
+    }
+    target.dataset.tourStepTarget = step.id;
+    return target;
+  } finally {
+    S = live; rosterRetry = previousRetry;
+  }
+}
+
+function clearTourStep(session) {
+  const origin = session.tourOrigin;
+  if (!origin) return;
+  session.tourOrigin = null;
+  document.querySelector('[data-tour-step-target]')?.removeAttribute('data-tour-step-target');
+  if (session.demoView && view === session.demoView) {
+    view = null;
+    sheet.classList.remove('on');
+    scrim.classList.remove('on');
+    $('sb').replaceChildren();
+    $('st').textContent = $('ss').textContent = '';
+  }
+  session.demoView = null;
+  if (S && S.wishScope === origin.account) {
+    tab = origin.tab; ym = origin.ym; selDay = origin.selDay;
+    nextOpen = origin.nextOpen; editMode = origin.editMode; highlightedHoliday = origin.highlightedHoliday;
+    render();
+    const gallery = $('holidayFeature').firstElementChild;
+    if (gallery) gallery.scrollLeft = origin.holidayScroll;
+    window.scrollTo(origin.scrollX, origin.scrollY);
+  }
+  syncInteraction();
+}
+
+/* 教學的外框和氣泡共用同一個位置狀態。切步只改目的地，保留正在畫的位置和速度。 */
+const tourPresentation = (() => {
+  const layer = $('tourLayer'), bubble = $('tourBubble'), tip = bubble.querySelector('.tour-tip');
+  const hole = $('tourHole'), ring = $('tourRing'), spot = $('tourSpot'), edge = $('tourEdge');
+  const ripple = $('tourRipple'), motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const gap = 14, omega = 2 * Math.PI / .37; // 臨界阻尼，response 0.37 秒
+  let target = null, dimensions, pose = null, velocity = [], baseWidth, baseHeight;
+  let frame = 0, lastTime = 0, trackUntil = 0, closeTimer = 0, feedback, copyFade, pulsePending = false;
+  let pendingStep = null, swapTimer = 0;
+  const clamp = (value, min, max) => Math.max(min, Math.min(value, Math.max(min, max)));
+  const place = (x, y) => 'translate(' + x + 'px,' + y + 'px)';
+
+  function measureRoom() {
+    const viewport = window.visualViewport;
+    const css = getComputedStyle(layer);
+    const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
+    const left = x + parseFloat(css.paddingLeft), top = y + parseFloat(css.paddingTop);
+    const right = x + (viewport?.width || innerWidth) - parseFloat(css.paddingRight);
+    const bottom = y + (viewport?.height || innerHeight) - parseFloat(css.paddingBottom);
+    bubble.style.maxWidth = Math.max(1, right - left) + 'px';
+    dimensions = {left, top, right, bottom, w:bubble.offsetWidth, h:bubble.offsetHeight};
+  }
+
+  function scrollToTarget() {
+    const behavior = motion.matches ? 'instant' : 'smooth';
+    // 面板能上下捲，假期字卡能左右捲。只移動擋住這個元件的那一層。
+    for (let p = target.parentElement; p && p !== document.body; p = p.parentElement) {
+      const css = getComputedStyle(p);
+      const canY = p.scrollHeight > p.clientHeight + 1 && /(auto|scroll)/.test(css.overflowY);
+      const canX = p.scrollWidth > p.clientWidth + 1 && /(auto|scroll)/.test(css.overflowX);
+      if (!canX && !canY) continue;
+      const r = target.getBoundingClientRect(), container = p.getBoundingClientRect();
+      const top = canY && (r.top < container.top || r.bottom > container.bottom)
+        ? r.top - container.top - (p.clientHeight - r.height) / 2 : 0;
+      const left = canX && (r.left < container.left || r.right > container.right)
+        ? r.left - container.left - (p.clientWidth - r.width) / 2 : 0;
+      if (top || left) p.scrollBy({top, left, behavior});
+    }
+    if (target.closest('#navigation,#sheet')) return;
+    const r = target.getBoundingClientRect(), d = dimensions;
+    const top = d.top + 5;
+    const bottom = innerWidth < 960 ? Math.min(d.bottom, $('navigation').getBoundingClientRect().top - 5) : d.bottom;
+    const roomBelow = r.bottom + gap + d.h <= d.bottom;
+    const roomAbove = r.top - gap - d.h >= d.top;
+    const roomSide = Math.max(r.left - d.left, d.right - r.right) >= gap + d.w;
+    if (r.top >= top && r.bottom <= bottom && (roomBelow || roomAbove || roomSide)) return;
+    const room = bottom - top - r.height;
+    let idealTop = top + Math.max(0, room / 2);
+    if (!roomSide && room >= d.h + gap) {
+      idealTop = top + (room - d.h - gap) / 2;
+      if (r.top > (top + bottom - r.height) / 2) idealTop += d.h + gap;
+    }
+    window.scrollBy({top:r.top - idealTop, behavior});
+  }
+
+  function destination() {
+    const r = target.getBoundingClientRect(), d = dimensions;
+    const x = r.left - 3, y = r.top - 3, w = r.width + 6, h = r.height + 6;
+    const middleX = x + w / 2, middleY = y + h / 2;
+    const horizontal = clamp(middleX - d.w / 2, d.left, d.right - d.w);
+    const vertical = clamp(middleY - d.h / 2, d.top, d.bottom - d.h);
+    // 選一側能整張放下的空間。桌面優先用左右，保留下方月曆。
+    const sides = {
+      right:[x + w + gap, vertical, d.right - (x + w + gap + d.w)],
+      left:[x - gap - d.w, vertical, x - gap - d.w - d.left],
+      below:[horizontal, y + h + gap, d.bottom - (y + h + gap + d.h)],
+      above:[horizontal, y - gap - d.h, y - gap - d.h - d.top]
+    };
+    const order = innerWidth >= 960 ? ['right','left','below','above'] : ['below','above','right','left'];
+    const choice = order.find(side => sides[side][2] >= 0) ||
+      order.reduce((best, side) => sides[side][2] > sides[best][2] ? side : best);
+    const [bx, by] = sides[choice];
+    return [x, y, w, h, clamp(bx, d.left, d.right - d.w), clamp(by, d.top, d.bottom - d.h)];
+  }
+
+  function draw() {
+    const [x, y, w, h, bx, by] = pose;
+    const transform = place(x,y) + ' scale(' + w / baseWidth + ',' + h / baseHeight + ')';
+    hole.style.transform = ring.style.transform = transform;
+    bubble.style.transform = place(bx,by);
+    const midX = x + w / 2, midY = y + h / 2;
+    const d = dimensions;
+    let tx = clamp(midX - bx, 16, d.w - 16), ty = clamp(midY - by, 16, d.h - 16);
+    let showTip = true;
+    if (y + h <= by) ty = 0;
+    else if (by + d.h <= y) ty = d.h;
+    else if (x + w <= bx) tx = 0;
+    else if (bx + d.w <= x) tx = d.w;
+    else showTip = false;
+    tip.style.opacity = showTip ? '1' : '0';
+    tip.style.transform = place(tx - 6, ty - 6) + ' rotate(45deg)';
+    ripple.style.transform = place(midX - 18, midY - 18);
+  }
+
+  function refresh(now) {
+    frame = 0;
+    if (!target?.isConnected) return;
+    const goal = destination();
+    const dt = Math.max(0, (now - lastTime) / 1000), decay = Math.exp(-omega * dt);
+    lastTime = now;
+    let moving = false;
+    if (!pose || motion.matches) {
+      pose = goal;
+      velocity = goal.map(() => 0);
+    } else {
+      for (let i = 0; i < goal.length; i++) {
+        const distance = pose[i] - goal[i], tail = velocity[i] + omega * distance;
+        const remaining = (distance + tail * dt) * decay;
+        const speed = (velocity[i] - omega * tail * dt) * decay;
+        if (remaining * distance < 0 || (Math.abs(remaining) < .15 && Math.abs(speed) < 2)) {
+          pose[i] = goal[i]; velocity[i] = 0;
+        } else {
+          pose[i] = goal[i] + remaining; velocity[i] = speed; moving = true;
+        }
+      }
+    }
+    draw();
+    if (pulsePending && pose.every((value,i) => Math.abs(value - goal[i]) < 2) && now >= trackUntil - 180) {
+      pulsePending = false;
+      const frames = motion.matches ? [{opacity:.48},{opacity:0}] :
+        [{opacity:0,transform:'scale(.55)'},{opacity:.58,offset:.2},{opacity:0,transform:'scale(1.35)'}];
+      feedback = ripple.firstElementChild.animate(frames,{duration:motion.matches ? 120 : 330,easing:'ease-out'});
+    }
+    if (moving || now < trackUntil) schedule();
+  }
+
+  function schedule() {
+    if (frame || !target || pendingStep) return;
+    // 從靜止重新開動時，上一幀可以是很久以前，速度要從現在開始算。
+    if (performance.now() - lastTime > 90) lastTime = performance.now();
+    frame = requestAnimationFrame(refresh);
+  }
+  function resize() {
+    if (!target) return;
+    measureRoom(); scrollToTarget(); schedule();
+  }
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (target) { measureRoom(); schedule(); }
+  }) : null;
+  window.addEventListener('resize', resize);
+  document.addEventListener('scroll', schedule, true);
+  window.visualViewport?.addEventListener('resize', resize);
+  window.visualViewport?.addEventListener('scroll', resize);
+  motion.addEventListener('change', resize);
+
+  function stopScrolling() {
+    if (!target) return;
+    window.scrollTo({left:window.scrollX,top:window.scrollY,behavior:'instant'});
+    for (let p = target.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (p.scrollTop || p.scrollLeft) p.scrollTo({top:p.scrollTop,left:p.scrollLeft,behavior:'instant'});
+    }
+  }
+
+  function display(element, step, index, count) {
+    clearTimeout(closeTimer); cancelAnimationFrame(frame); frame = 0;
+    copyFade?.cancel(); feedback?.cancel(); observer?.disconnect();
+    stopScrolling(); target = element;
+    const first = !pose;
+    layer.hidden = false; layer.classList.remove('tour-closing');
+    $('tourProgress').textContent = (index + 1) + '／' + count;
+    $('tourSample').hidden = !step.sample;
+    $('tourTitle').textContent = step.title; $('tourBody').textContent = step.body;
+    $('tourBack').disabled = index === 0; $('tourNext').textContent = index === count - 1 ? '看完了' : '下一步';
+    measureRoom();
+    const rect = target.getBoundingClientRect();
+    baseWidth = Math.max(1, rect.width + 6); baseHeight = Math.max(1, rect.height + 6);
+    const radius = getComputedStyle(target).borderTopLeftRadius;
+    const round = clamp((parseFloat(radius) || 0) * (radius.endsWith('%') ? Math.min(rect.width,rect.height) / 100 : 1) + 3, 5, Math.min(baseWidth,baseHeight) / 2);
+    for (const shape of [hole, spot, edge]) {
+      shape.setAttribute('width',baseWidth); shape.setAttribute('height',baseHeight); shape.setAttribute('rx',round);
+    }
+    scrollToTarget();
+    pulsePending = !!step.ripple;
+    lastTime = performance.now(); trackUntil = lastTime + 480;
+    refresh(lastTime);
+    if (first) layer.getBoundingClientRect(); // 先呈現起點，讓整片遮罩只在進入時淡入。
+    layer.classList.add('tour-visible');
+    if (!first && !motion.matches) copyFade = $('tourCopy').animate([{opacity:.15},{opacity:1}],{duration:145,easing:'ease-out'});
+    observer?.observe(target); observer?.observe(bubble);
+  }
+
+  function show(element, step, index, count) {
+    if (pose && motion.matches) {
+      // 保留舊位置淡出。連按期間只保留最後一個步驟，不排隊播放。
+      $('tourBack').disabled = index === 0;
+      pendingStep = [element, step, index, count];
+      cancelAnimationFrame(frame); frame = 0;
+      observer?.disconnect();
+      layer.classList.add('tour-soften');
+      if (!swapTimer) swapTimer = setTimeout(() => {
+        const next = pendingStep;
+        swapTimer = 0; pendingStep = null;
+        if (next) display(...next);
+        layer.classList.remove('tour-soften');
+      }, 75);
+      return;
+    }
+    clearTimeout(swapTimer); swapTimer = 0; pendingStep = null;
+    layer.classList.remove('tour-soften');
+    display(element, step, index, count);
+  }
+
+  function hide(afterHide, immediate) {
+    clearTimeout(closeTimer);
+    clearTimeout(swapTimer); swapTimer = 0; pendingStep = null;
+    stopScrolling(); observer?.disconnect();
+    cancelAnimationFrame(frame); frame = 0; target = null; pose = null; pulsePending = false;
+    feedback?.cancel(); copyFade?.cancel();
+    layer.classList.add('tour-closing'); layer.classList.remove('tour-visible');
+    const finish = () => {
+      if (target) return;
+      layer.hidden = true;
+      layer.classList.remove('tour-soften');
+      afterHide();
+    };
+    if (immediate) finish();
+    else closeTimer = setTimeout(finish, 165);
+  }
+  return {show, hide};
+})();
+
+// 每個新功能步驟標註 since，再調高這個版本；看過舊版的人只走新增的步驟。
+const TOUR_RELEASE = 1;
+const seenTours = new Map(); // 瀏覽器停用本機儲存時，至少這次開頁不會重播。
+const deferredTours = new Set();
+let tourScheduled = false;
+
+function seenTourRelease(scope) {
+  return Math.max(seenTours.get(scope) || 0, Number(store.get('dutyTour/' + scope)) || 0);
+}
+
+function scheduleTour() {
+  if (tour || tourScheduled) return;
+  tourScheduled = true;
+  Promise.resolve().then(() => {
+    tourScheduled = false;
+    const scope = confirmedState?.wishScope;
+    if (!scope || tour || busy || view || pendingShare || document.hidden ||
+        !$('gate').hidden || document.body.classList.contains('stale')) return;
+    const replay = manualTourScope === scope;
+    manualTourScope = '';
+    const seen = seenTourRelease(scope);
+    if (!replay && (seen >= TOUR_RELEASE || deferredTours.has(scope))) return;
+    const steps = tourSteps(confirmedState).filter(step => step.since <= TOUR_RELEASE && (replay || step.since > seen));
+    if (!steps.length) return;
+    tour = {scope, steps, index: 0, origin: document.activeElement};
+    syncInteraction();
+    displayTourStep(0);
+    if (tour) $('tourNext').focus({preventScroll: true});
+  });
+}
+
+function displayTourStep(index) {
+  if (!tour || tour.closing || index < 0) return;
+  if (index >= tour.steps.length) { endTour(true); return }
+  const step = tour.steps[index];
+  tour.target?.removeAttribute('data-tour-current');
+  try {
+    const target = showTourStep(step, tour);
+    if (!target?.isConnected) throw Error('找不到教學位置');
+    tour.index = index;
+    tour.target = target;
+    target.setAttribute('data-tour-current', '');
+    $('tourLayer').dataset.step = step.id;
+    tourPresentation.show(target, {...step, sample: !!tour.sample}, index, tour.steps.length);
+    if (!$('tourLayer').contains(document.activeElement)) $('tourNext').focus({preventScroll:true});
+  } catch (err) {
+    deferredTours.add(tour.scope);
+    endTour(false);
+    toast('這一步暫時打不開。回班表點「怎麼用」可以再看一次。');
+    console.error('教學步驟', step.id, err);
+  }
+}
+
+function endTour(remember) {
+  const session = tour;
+  if (!session || (remember && session.closing)) return;
+  session.closing = true;
+  if (remember) {
+    const release = Math.max(TOUR_RELEASE, seenTourRelease(session.scope));
+    seenTours.set(session.scope, release);
+    store.set('dutyTour/' + session.scope, String(release));
+  }
+  // 框還看得見時，底下的日期或面板也要留在原位。若登入失效則立即收起。
+  tourPresentation.hide(() => {
+    if (tour !== session) return;
+    session.target?.removeAttribute('data-tour-current');
+    delete $('tourLayer').dataset.step;
+    try { clearTourStep(session) }
+    finally {
+      tour = null;
+      syncInteraction();
+      if (remember) {
+        const origin = session.origin;
+        const focus = origin !== document.body && origin?.isConnected && origin.getClientRects().length
+          ? origin : tab === 'roster' ? $('tourLaunch') : $('tabs').querySelector('[aria-current="page"]');
+        focus?.focus({preventScroll: true});
+      }
+    }
+  }, !remember);
+}
+
+$('tourLaunch').onclick = () => {
+  manualTourScope = confirmedState?.wishScope || '';
+  scheduleTour();
+};
+$('tourNext').onclick = () => { if (tour) displayTourStep(tour.index + 1) };
+$('tourBack').onclick = () => { if (tour) displayTourStep(tour.index - 1) };
+$('tourSkip').onclick = () => endTour(true);
+
+document.addEventListener('click', event => {
+  if (tour && !$('tourLayer').contains(event.target)) {
+    event.preventDefault(); event.stopImmediatePropagation();
+  }
+}, true);
+document.addEventListener('keydown', event => {
+  if (!tour || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === 'Escape') {
+    event.preventDefault(); event.stopImmediatePropagation(); endTour(true);
+  } else if (event.key === 'Enter') {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (event.repeat) return;
+    if (event.target === $('tourSkip')) endTour(true);
+    else displayTourStep(tour.index + (event.target === $('tourBack') ? -1 : 1));
+  } else if (event.key === 'Tab') {
+    const buttons = [...$('tourBubble').querySelectorAll('button:enabled')];
+    const at = buttons.indexOf(document.activeElement);
+    if (at < 0 || (event.shiftKey ? at === 0 : at === buttons.length - 1)) {
+      event.preventDefault();
+      buttons[event.shiftKey ? buttons.length - 1 : 0]?.focus({preventScroll:true});
+    }
+  }
+}, true);
+
 /* ---------- 啟動 ---------- */
 (async () => {
   try {
@@ -3462,7 +4002,7 @@ async function shareRecord(type, record) {
       $("gp").textContent = "上次讀取是 " + new Date(cached.now).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) + "。網路恢復後，請再試一次。";
     }
     const refreshVisible = (retryGate) => {
-      if (document.hidden) return;
+      if (document.hidden || tour) return;
       if (S && calendarAsOf !== todayStr()) render();
       if (view && view.refreshDeadline) view.refreshDeadline();
       if (!busy && (S || retryGate || waitingForApproval)) {
