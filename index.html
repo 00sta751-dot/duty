@@ -214,11 +214,11 @@ button.grow:active,.gc:active{background:var(--fill)}
 .dc.evd .n{background:rgba(255,59,48,.15)!important;color:var(--red)!important;font-weight:700!important;box-shadow:none!important}
 .dc.evd.today .n{background:var(--red)!important;color:#fff!important;box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--red)!important}
 /* 修改班表 */
-.seg.big{padding:3px;border-radius:14px}
-.seg.big button{height:64px;border-radius:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.seg.big{padding:3px;border-radius:14px;grid-auto-columns:minmax(0,1fr)}
+.seg.big button{min-height:64px;height:auto;min-width:0;padding:6px;border-radius:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .seg.big .sl{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--label2);font-weight:500}
 .seg.big .sl .ic{width:15px;height:15px}
-.seg.big b{font-size:18px;font-weight:600}
+.seg.big b{font-size:18px;font-weight:600;max-width:100%;overflow-wrap:anywhere}
 .row.cur .main b{color:var(--accent);font-weight:600}
 .status.ok{font-size:18px;font-weight:700}
 body.editing .dc{background:var(--accent-soft);border-radius:12px}
@@ -610,7 +610,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 .reminder-tools{display:flex;gap:16px;justify-content:flex-end}
 .reminder-tools button:disabled{opacity:.4}
 </style></head><body>
-<div class="app">
+<div class="app" id="app" inert>
   <!-- 班表 -->
   <div class="page" id="p-roster">
     <div class="head"><div><h1 id="title">值班</h1><p id="sub"></p></div><div class="mon" id="mon" hidden></div></div>
@@ -662,16 +662,15 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
   </div>
 </div>
 
-<nav class="tabs"><div id="tabs"></div></nav>
+<nav class="tabs" id="navigation" inert><div id="tabs"></div></nav>
 <div class="scrim" id="scrim"></div>
-<div class="sheet" id="sheet" role="dialog" aria-modal="true">
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="st" inert>
   <div class="grab" id="grab"><div class="sheet-handle" aria-hidden="true"></div><div class="shead"><div><h3 id="st"></h3><p id="ss"></p></div><button class="x" id="sx" type="button" aria-label="關閉"><svg class="ic s" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>
   <div class="sbody" id="sb"></div>
 </div>
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-<script src="config.js?v=38"></script>
-<script src="parse.js?v=38"></script>
-<script src="app.js?v=38"></script>
+<script src="config.js?v=39"></script>
+<script src="parse.js?v=39"></script>
+<script src="app.js?v=39"></script>
 </body></html>
