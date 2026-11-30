@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 46;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 47;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -408,14 +408,153 @@ const HOLIDAY_ICONS = {
   lantern:'燈籠', sparkles:'星芒', lily:'百合', sprig:'嫩葉', helmet:'安全帽',
   zongzi:'粽子', moonCloud:'月與雲', book:'書本', flag:'旗子', star:'星星', fir:'聖誕樹'
 };
+// v43／v46 公開快取沒有假期編號，原始日期可用來認回內建圖示與插畫。
+const LEGACY_HOLIDAY_ICONS = {
+  '2026-12-25':'fir','2027-01-01':'sparkles','2027-02-04':'lantern','2027-02-27':'lily',
+  '2027-04-03':'sprig','2027-04-30':'helmet','2027-06-09':'zongzi','2027-09-15':'moonCloud','2027-09-28':'book',
+  '2027-10-09':'flag','2027-10-23':'star','2027-12-24':'fir','2027-12-31':'sparkles'
+};
 function holidayIconKey(h) {
   if (Object.prototype.hasOwnProperty.call(HOLIDAY_ICONS, h.icon)) return h.icon;
-  // v43 的離線資料只有名稱和日期，以舊版內建假期的開始日認回圖示。
-  const old = {'2026-12-25':'fir','2027-01-01':'sparkles','2027-02-04':'lantern','2027-02-27':'lily',
-    '2027-04-03':'sprig','2027-04-30':'helmet','2027-06-09':'zongzi','2027-09-15':'moonCloud','2027-09-28':'book',
-    '2027-10-09':'flag','2027-10-23':'star','2027-12-24':'fir','2027-12-31':'sparkles'};
-  return old[h.id || h.start] || 'flag';
+  return LEGACY_HOLIDAY_ICONS[h.id || h.start] || 'flag';
 }
+// r21 定案插畫。每一段連假共用一幅線稿，字卡使用同一張原稿的彩色版。
+const FESTIVAL_DRAWINGS = (() => {
+  function fir(x, y, scale) {
+    return `<g transform="translate(${x} ${y}) scale(${scale})">
+      <path class="fest-deep" d="M0 0C-2 9-6 14-10 18l7-1c-3 8-9 15-15 19l8-1c-4 8-10 15-17 20l10-2c-4 8-9 14-15 18 10 0 20-3 28-7l-1 10h9L4 65c8 4 18 6 28 6-7-5-12-11-16-18l11 2c-8-6-14-13-17-20l8 1C12 32 7 25 4 17l6 1C5 12 2 6 0 0Z"/>
+      <path class="fest-etch" d="M0 8v56M-7 22l7-4 6 3m-17 13 11-6 11 5m-21 7 10-5 8 3m-26 11 18-8 17 8m-30 6 13-6 11 5m-34 10 23-9 22 9m-13-44 3 2M-15 51l-4 3"/>
+    </g>`;
+  }
+
+  function hangingLantern(x, y, scale) {
+    return `<g transform="translate(${x} ${y}) scale(${scale})">
+      <path class="fest-fine" d="M0-30v29m-4 0q4-5 8 0"/>
+      <path class="fest-accent" d="M-10 1q10-2 20 0l4 5h-28z"/>
+      <path class="fest-deep" d="M-14 7c-14 6-19 16-16 26 2 8 9 14 17 18q13 5 26 0c11-5 18-13 18-22 0-10-6-17-17-22Z"/>
+      <path class="fest-etch" d="M-14 9c-9 9-10 28-1 39m9-39c-5 12-5 28 0 41M6 9c5 14 5 29 0 41m9-41c9 10 10 28 0 39M-27 21q27-11 55 0m-57 15q29 10 58 0"/>
+      <path class="fest-accent" d="M-13 51q13 4 26 0l-3 5h-20Z"/>
+      <path class="fest-fine" d="M0 57v6m-5 3q5-8 10 0m-10 1-2 11 4-3 3 4 2-5 4 2-1-10"/>
+    </g>`;
+  }
+
+  return {
+    fir: `
+      <path class="fest-haze" d="M-4 91c22-12 42-14 60-7 18 6 29 8 46 4 25-7 41-14 64-12 23 3 40 0 79-9v39H-4Z"/>
+      <path class="fest-fine" d="M-6 85c19-10 35-14 51-11m-24 13c18-5 43-4 60-1m60-4c33-14 70-5 101-19m-61 20c17-2 29-5 41-11"/>
+      ${fir(163,28,.70)}${fir(135,3,1.22)}${fir(87,46,.53)}
+      <path class="fest-accent" d="m80 14 1.7 5.4L87 21l-5.3 1.7L80 28l-1.7-5.3L73 21l5.3-1.6ZM190 20l1.2 3.8L195 25l-3.8 1.1L190 30l-1.1-3.9L185 25l3.9-1.2Z"/>
+      <path class="fest-fine" d="m52 46 2 0m144-4h2m-91-26h1M106 94c9 0 15-1 20-3"/>
+    `,
+    lantern: `
+      <path class="fest-fine" d="M-8 3c32-11 66-6 91-2 42 7 73 6 99-1 19-5 41-6 66 0M-5 89c18 1 39-4 48-14m-39 9c12 0 23-2 30-5"/>
+      ${hangingLantern(180,6,.65)}${hangingLantern(118,14,1.00)}
+      <path class="fest-fine" d="M167 86c18 2 26-2 33-7 6-5 15-7 18-3 3 4-1 6-5 5m-30 11c15-1 24-7 30-9m-10 12 11-5m-149-50h7m-4-4v7"/>
+    `,
+    lily: `
+      <path class="fest-fine" d="M76 115c16-28 34-53 63-72m-31 34c17-6 32-3 49-11m-50 13c-2-11-8-17-11-27"/>
+      <path class="fest-deep" d="M79 110c10-26 12-39 2-60-3 19 0 38-2 60Zm18-24c16-13 35-19 57-17-17 2-38 12-57 17Z"/>
+      <path class="fest-petal" d="M109 63c9-13 15-27 26-34 1-7 8-16 12-22-1 9 1 14 5 17 6-1 16-8 22-14-2 8-5 17-8 20 7 1 15 0 21-2-4 6-12 12-20 15-2 7-3 14-1 20-8-3-16-9-18-15-10 8-24 9-39 15Z"/>
+      <path class="fest-fine" d="M110 62c15-8 27-16 41-30m-8 5c-3-3-6-7-8-9m12 13c6-3 12-7 17-10m-16 17c4-4 8-5 14-7m-6-8c6-8 12-13 19-16m-17 18c7-7 15-10 22-11"/>
+      <path class="fest-accent" d="M172 17q5-5 7-3 1 3-5 6Zm6 8q6-3 7-1t-6 4Z"/>
+      <path class="fest-petal" d="M94 60c-1-10-7-15-10-21 8 5 15 7 17 15 1 5-3 7-7 6Z"/>
+      <path class="fest-fine" d="M96 59c0-7-4-13-8-16M55 103c11-7 20-10 32-9m26-3c14-4 24-5 45-4"/>
+    `,
+    moonCloud: `
+      <circle class="fest-accent" cx="126" cy="47" r="33"/>
+      <path class="fest-fine" d="M101 34a29 29 0 0 1 13-13m21-1 4 2m11 8 3 6m-48 18q4 11 13 15"/>
+      <path class="fest-petal" d="M28 63h24c4-9 13-13 20-9 4-5 12-7 18-4 4 2 6 5 7 8h20c7 0 10 3 10 7H31"/>
+      <path class="fest-fine" d="M21 70h42m12 0h40M53 61h18c3-5 8-7 12-5m86-35h18m5 0h9"/>
+      <path class="fest-haze" d="M84 100q28-3 44-13c17-8 19-16 32-17 5-7 15-11 23-7 8 2 11 10 11 14h13q9 0 15 5h20v22Z"/>
+      <path class="fest-fine" d="M116 90c26-6 31-21 48-17 3-7 11-11 18-7m-34 18h21c5-8 14-9 21-4h18m-44 9h34m11 0h22m-172-66v6m-3-3h6m125 15v4m-2-2h4"/>
+    `,
+    book: `
+      <path class="fest-haze" d="M47 85c41 2 79 6 102 14 19-10 47-15 72-17l-28-5-48 6-48-7Z"/>
+      <path class="fest-deep" d="m62 41 22-18 58 12 40-11 23 52c-20-1-40 2-59 12-26-12-55-16-87-13Z"/>
+      <path class="fest-petal" d="M72 33c23-5 48-2 68 9l5 39c-22-12-48-16-77-12Z"/>
+      <path class="fest-petal" d="M140 42c9-14 23-24 42-29l17 52c-20 1-38 6-54 16Z"/>
+      <path class="fest-fine" d="M67 72c29-3 54 0 77 12m3-1c17-9 31-13 50-15M80 39c16-1 34 2 50 8m-50-1c19 0 33 3 48 8m-50-1c14 0 28 2 39 5m33-15c6-7 17-14 26-16m-24 23c8-7 17-12 26-15m-25 22c6-6 13-10 19-12"/>
+      <path class="fest-accent" d="M110 32q6 1 11 4l-2 21-5-5-5 2Z"/>
+      <path class="fest-fine" d="M41 81c17-4 38-3 55-1m83 1c19-5 32-5 48-3m-27-54 4-6m-1 11 7-2"/>
+    `,
+    sparkles: `
+      <path class="fest-haze" d="M48 99c19-4 37-4 54-2l28-5 27 2c15-3 36-5 55-3l31-7v19H48Z"/>
+      <path class="fest-fine" d="M98 92c14-6 23-21 23-38m-28 36c8-5 14-11 17-18m45 17c8-3 15-8 20-19"/>
+      <path class="fest-fine" d="M118 28c-2-10-6-16-14-21m9 27c-8-7-19-10-29-9m27 15c-12 0-19 4-26 10m29-4c-7 5-12 12-14 19m29-38c3-10 8-17 16-22m-10 26c8-6 17-9 27-8m-26 16c10 0 19 4 27 11m-30-5c6 4 10 10 12 16"/>
+      <path class="fest-accent" d="M124 19c1 10 4 14 13 17-9 2-12 6-13 16-2-9-5-14-14-16 9-3 12-7 14-17Z"/>
+      <path class="fest-deep" d="m183 38 2.5 8.5L194 49l-8.5 2.5L183 60l-2.5-8.5L172 49l8.5-2.5Z"/>
+      <path class="fest-fine" d="m175 39-5-6m17 8 5-7m2 14 8-2m-11 10 6 6m-22-8-6 5m-76-46 2 2m47 1 2-3m-68 39 3-1m71 12 2 3m39-39h3m-1.5-1.5v3"/>
+    `,
+    sprig: `
+      <path class="fest-haze" d="M22 99c36-16 57-15 81-7 21 6 43 5 69-2 18-5 44-8 71-8v22H22Z"/>
+      <path class="fest-fine" d="M58 102c27-16 52-38 72-62 12-14 23-22 40-32m-71 62c-6-5-12-11-15-17m33-4c4-8 5-15 5-24m17 12c10-2 21-2 30 0"/>
+      <path class="fest-deep" d="M99 70C86 71 78 62 72 45c15 4 26 10 27 25Zm18-20c-10-4-12-14-11-27 10 8 15 16 11 27Zm22-23c-2-10 4-17 15-24 1 11-4 20-15 24Z"/>
+      <path class="fest-petal" d="M106 64c7-14 19-17 36-16-8 11-20 17-36 16Zm28-30c10-11 22-12 39-8-12 9-23 12-39 8Zm20-17c6-10 16-13 28-14-5 8-16 14-28 14Z"/>
+      <path class="fest-etch" d="M78 51c8 5 14 12 19 17m12-38 6 15m29-24 5-10"/>
+      <path class="fest-fine" d="m110 62 24-10m6-18 25-6M40 84c13-5 22-6 33-4m81 9c18-7 38-10 55-10M67 13l-4 7m14-2-3 5m117 12-5 8m17-9-4 7"/>
+    `,
+    helmet: `
+      <path class="fest-haze" d="M40 85c19-4 40-5 63-3 20 2 59-5 96-4l23 5c-27 4-66 10-102 10-33 1-58-2-80-8Z"/>
+      <path class="fest-petal" d="m149 78 44-22 3 4-44 23-8 1Z"/>
+      <path class="fest-fine" d="m148 80 4 3m36-24 2 3"/>
+      <path class="fest-deep" d="M74 65c2-23 17-40 38-45 19-6 39 0 51 13 7 8 12 19 14 31l-9 7-81 2Z"/>
+      <path class="fest-accent" d="M106 60c1-17 7-31 17-40l12-2 9 2c-12 10-20 25-21 41Z"/>
+      <path class="fest-etch" d="M82 59c2-15 9-25 20-31m34 30c3-10 8-20 16-27m-19 27 4-11m13 11 6-12"/>
+      <path class="fest-petal" d="M74 61c24 5 62 5 101-2l9 7-5 6c-20 7-78 12-107 4l-5-6Z"/>
+      <path class="fest-fine" d="M71 69c35 7 75 4 109-3m-71-12c3-14 8-24 16-31M50 80c5-1 10-2 17-2m108 2 15-4m-7-52 4-5m0 11 7-2"/>
+    `,
+    zongzi: `
+      <path class="fest-haze" d="M57 95c20-5 47-7 65-5 24-5 42-6 65-4l14 4c-35 7-58 9-82 8-26 3-48 2-62-3Z"/>
+      <path class="fest-fine" d="M149-4c-4 11-1 16 6 25m-7-18c-6 10-13 16-23 22m25-16c5-5 11-7 15-5-1 7-7 11-14 10"/>
+      <path class="fest-petal" d="M153 20q3-4 6 0l20 28q2 4-1 6l-19 10q-3 1-6 0l-21-9q-4-2-2-6Z"/>
+      <path class="fest-fine" d="m140 35 30 23m-4-28-26 27m14-11 3 17m-11-30 19 13"/>
+      <path class="fest-deep" d="M112 27q4-5 8-1l29 44q3 5-1 8l-27 13q-4 2-8 0L82 77q-4-2-2-7Z"/>
+      <path class="fest-etch" d="m94 53 40 29m-39-34 43 30m-47-19 32 25m4-44 16 20m-43 12-11-4"/>
+      <path class="fest-accent" d="m95 49 2-3 46 30-3 3Z"/>
+      <path class="fest-petal" d="m132 44 2 4-48 31-4-2Z"/>
+      <path class="fest-fine" d="m113 63 6 26m-3-27c6 3 10 2 12-1 0-4-7-4-12 1Zm-1 0c-1-6-6-9-9-6-3 3 2 7 9 6Zm1 1c3 7 6 11 11 14m-13-13c-1 5-4 9-7 11m68-1c6-3 13-4 20-3"/>
+    `,
+    flag: `
+      <path class="fest-haze" d="M29 102c20-10 36-12 56-10l26-3c25-1 49 6 70 1 22-6 40-12 61-13v26H29Z"/>
+      <path class="fest-deep" d="M88 21c17-10 35-9 51-3 19 7 30 6 48-4l-11 40c-14 11-29 12-46 6-17-6-29-6-47 3Z"/>
+      <path class="fest-petal" d="M88 21c15-8 27-9 39-7l-3 23c-16-4-26 0-39 5Z"/>
+      <circle class="fest-accent" cx="106" cy="27" r="4.5"/>
+      <path class="fest-fine" d="m106 18 0 2m0 14v2m-9-9h2m14 0h2m-16-6 2 2m10 8 2 2m-1-12-2 2m-9 8-2 2"/>
+      <path class="fest-etch" d="M86 57c16-8 29-7 46-1 17 5 29 4 41-3m-39-31c6 2 12 5 18 5m7 14c7 0 15-3 20-7"/>
+      <path class="fest-accent" d="m87 15 4 1-13 80-5 1Z"/>
+      <circle class="fest-petal" cx="90" cy="13" r="4"/>
+      <path class="fest-fine" d="M92 19c4 13 2 28-4 41m0-2-4 20m99-44c10-1 16-4 21-8m-23 18c12-2 20-6 25-10M38 88c10-5 18-6 26-5m83 13c16 0 34-4 51-11"/>
+    `,
+    star: `
+      <path class="fest-haze" d="M45 91c20-4 42-5 65-3l41-5c20-1 39 1 57 4-38 8-69 9-101 8-26 1-47-1-62-4Z"/>
+      <path class="fest-deep" d="m108 52-15 38 13-6 8 10 13-37Zm20 7 15 33 6-11 14 3-16-36Z"/>
+      <path class="fest-etch" d="m113 58-11 25m28-23 12 24m-4-26 10 18"/>
+      <circle class="fest-petal" cx="128" cy="39" r="29"/>
+      <circle class="fest-fine" cx="128" cy="39" r="25.5"/>
+      <path class="fest-accent" d="m128 18 6.4 13.2 14.5 2.1-10.5 10.2 2.5 14.5-12.9-6.9-13 6.9 2.5-14.5-10.4-10.2 14.4-2.1Z"/>
+      <path class="fest-fine" d="m128 26 0 14 11-5m-11 5-8 9m8-9 8 10M79 79c-8-8-12-17-12-30m103 31c9-7 15-15 19-27"/>
+      <path class="fest-petal" d="M72 67c-10-1-15-6-18-12 8 0 14 4 18 12Zm-4-13c-5-4-7-10-6-17 6 4 8 10 6 17Zm111 17c8 0 15-5 18-11-8 0-14 4-18 11Zm8-14c-1-7 2-13 9-18 0 8-3 14-9 18Z"/>
+    `
+  };
+})();
+
+function festivalArt(holiday, mode) {
+  const key = holidayIconKey(holiday);
+  const art = el('span', 'fest-art fest-art-' + mode);
+  art.setAttribute('aria-hidden', 'true');
+  const drawing = usesFestivalDrawing(holiday) && FESTIVAL_DRAWINGS[key];
+  const glyph = drawing || `<g transform="translate(88 9) scale(3.6)" class="fest-symbol" stroke-width=".6">${ICON[key]}</g>`;
+  art.innerHTML = `<svg viewBox="0 0 240 103" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false">${glyph}</svg>`;
+  return art;
+}
+
+function usesFestivalDrawing(h) {
+  if (!FESTIVAL_DRAWINGS[holidayIconKey(h)]) return false;
+  if (h.id) return /^\d{4}-\d{2}-\d{2}$/.test(h.id);
+  // v46 的公開快取沒有編號；用原有內建日期辨認樣張插畫，其餘照管理頁所選圖示。
+  return h.illustrated ?? (LEGACY_HOLIDAY_ICONS[h.start] === holidayIconKey(h));
+}
+
 const holidayIcon = h => icon(holidayIconKey(h), 'holiday-icon');
 function appendHolidayName(node, holiday) {
   if (!holiday) return;
@@ -427,7 +566,7 @@ const dkey = (d, s) => d + "|" + s;
 const todayStr = () => new Date(now() + 8 * 3600000).toISOString().slice(0, 10); // 門市日期採台北時間。
 const mdw = date => { const k = date + "|am", p = parts(k); return p.m + " 月 " + p.d + " 日 " + wk(k) };
 const store = { get: k => { try { return localStorage.getItem(k) } catch (e) { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch (e) { } } };
-let tab = "roster", mode = "cal", selDay = "", nextOpen = false, histOpen = false, editMode = false, glance = new URLSearchParams(location.search).get("g") === "month" ? "month" : "table";
+let tab = "roster", mode = "cal", selDay = "", nextOpen = false, histOpen = false, editMode = false;
 function syncInteraction() {
   const gated = !$("gate").hidden;
   $("app").inert = $("navigation").inert = gated || !!view || document.body.classList.contains("stale");
@@ -451,7 +590,12 @@ function retryGate(title, detail, label = '重新讀取') {
 /* 換班紀錄、附言、願望、成員、管理資料一律不存；換帳號時 clearMemberState 會清掉。 */
 function publicCache(j) {
   const state = { me: j.me, roster: j.roster, notes: j.notes || [], events: j.events || [], reqs: [], covers: [], now: j.now };
-  if (Array.isArray(j.holidays)) state.holidays = j.holidays.map(h => ({name:h.name, start:h.start, end:h.end, icon:holidayIconKey(h)}));
+  if (Array.isArray(j.holidays)) state.holidays = j.holidays.map(h => {
+    const entry = {name:h.name, start:h.start, end:h.end, icon:holidayIconKey(h)};
+    // 改過日期的內建假期或與原日期巧合的自訂假期，只留插畫選擇，不留管理編號。
+    if (usesFestivalDrawing(h) !== usesFestivalDrawing(entry)) entry.illustrated = usesFestivalDrawing(h);
+    return entry;
+  });
   return state;
 }
 function readPublicCache() {
@@ -469,15 +613,15 @@ function readPublicCache() {
     return clean;
   } catch (e) { return null }
 }
-function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "listView", "dayh", "dayd", "editBar", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "editBar", "notes", "events", "log", "logToggle", "covers", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
-  S = confirmedState = null; me = ''; ym = ''; selDay = ''; rosterRetry = null;
+  S = confirmedState = null; me = ''; ym = ''; selDay = ''; highlightedHoliday = holidayCardSignature = ''; rosterRetry = null;
   pendingQuick.clear(); quickIssues.clear();
   close(); wipePrivate();
   $("st").textContent = $("ss").textContent = "";
   toast("");
 }
-function apply(j) {
+function apply(j, fromCache = false) {
   waitingForApproval = j.need === 'wait';
   const identityChanged = j.need || (me && (j.me !== me || j.wishScope !== confirmedState?.wishScope));
   const adminSheet = view && ['members', 'fixname', 'role', 'log', 'addEvent', 'addNote', 'del'].includes(view.t);
@@ -503,7 +647,7 @@ function apply(j) {
   prepareOrderDisplay(j);
   confirmedState = j; me = j.me; projectQuick();
   quickIssues.forEach(issue => { issue.uncertain = false });
-  skew = j.now - Date.now(); $("gate").hidden = true; syncInteraction();
+  skew = fromCache ? 0 : j.now - Date.now(); $("gate").hidden = true; syncInteraction();
   try { localStorage.setItem("dutyState", JSON.stringify(publicCache(j))) } catch (e) { }
   if (!ym) {
     const current = todayStr().slice(0, 7), months = Object.keys(S.roster).map(k => k.slice(0, 7)).sort();
@@ -733,6 +877,159 @@ if (window.matchMedia) {
   twoColumns.addEventListener?.('change', positionDayDetails);
 }
 
+const shortName = name => Array.from(name || "—").slice(-2).join("");
+const festivalName = h => h.name === '行憲紀念日' && usesFestivalDrawing(h) ? '聖誕・行憲' : h.name;
+let highlightedHoliday = '', calendarAsOf = '', holidayCardSignature = '';
+
+function holidayStatus(start, end, today) {
+  const until = (Date.parse(start) - Date.parse(today)) / DAY;
+  if (until > 0) return '還有 ' + until + ' 天';
+  if (until === 0) return '今天開始';
+  return today <= end ? '進行中 第 ' + (1 - until) + ' 天' : '已結束';
+}
+
+function showHolidayHighlight() {
+  for (const card of $('holidayFeature').querySelectorAll('.fest-card')) {
+    card.setAttribute('aria-pressed', String(ym + '/' + card.getAttribute('data-start') === highlightedHoliday));
+  }
+  for (const range of $('days').querySelectorAll('.fest-range')) {
+    range.classList.toggle('is-highlighted', ym + '/' + range.getAttribute('data-start') === highlightedHoliday);
+  }
+}
+
+function renderHolidayCards(holidays, today) {
+  const host = $('holidayFeature');
+  host.hidden = !holidays.length;
+  if (!holidays.length) { holidayCardSignature = ''; host.replaceChildren(); return }
+  // 輪詢或點選日格會重畫月曆，同月份的卡片保持原捲動位置與鍵盤焦點。
+  const signature = JSON.stringify([ym, today, ...holidays.map(h => [h.start, h.end, h.name, holidayIconKey(h), usesFestivalDrawing(h)])]);
+  if (host.children.length && holidayCardSignature === signature) return;
+  const previous = host.children[0];
+  const sameMonth = host.getAttribute('data-month') === ym;
+  const offset = sameMonth && previous ? previous.scrollLeft : 0;
+  const focusDate = sameMonth && previous?.contains(document.activeElement) && document.activeElement.getAttribute('data-start');
+  const gallery = el('div', 'fest-gallery');
+  gallery.setAttribute('data-count', holidays.length);
+  const md = ds => Number(ds.slice(5, 7)) + '/' + Number(ds.slice(8));
+  let refocus;
+  for (const h of holidays) {
+    const card = el('button', 'fest-card');
+    card.setAttribute('data-festival', holidayIconKey(h));
+    card.setAttribute('data-start', h.start);
+    card.setAttribute('aria-controls', 'days');
+    const copy = el('span', 'fest-copy'), time = el('span', 'fest-time');
+    const dates = h.start === h.end ? md(h.start) : md(h.start) + ' – ' + md(h.end);
+    time.append(el('span', 'fest-dates', dates), el('span', 'fest-count', holidayStatus(h.start, h.end, today)));
+    copy.append(el('span', 'fest-name', festivalName(h)), time);
+    card.append(festivalArt(h, 'plate'), copy);
+    card.onclick = () => {
+      highlightedHoliday = ym + '/' + h.start;
+      showHolidayHighlight();
+      const date = h.start < ym + '-01' ? ym + '-01' : h.start;
+      const cell = Array.from($('days').children).find(n => n.getAttribute('data-date') === date);
+      cell?.focus({preventScroll:true});
+      cell?.scrollIntoView({block:'center', inline:'nearest'});
+    };
+    if (h.start === focusDate) refocus = card;
+    gallery.append(card);
+  }
+  holidayCardSignature = signature;
+  host.setAttribute('data-month', ym);
+  host.replaceChildren(gallery);
+  gallery.scrollLeft = offset;
+  refocus?.focus({preventScroll:true});
+}
+
+function calendarDay(ds, holiday, R, today, hasEvent) {
+  const ka = dkey(ds, 'am'), kp = dkey(ds, 'pm');
+  const ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp;
+  const w = (ma && waiting(ka)) || (mp && waiting(kp));
+  const c = el('button', 'dc' + (mine ? ' me' : '') + (ds === today ? ' today' : '') + (ds === selDay ? ' sel' : '') + (dateOf(ka).getDay() === 0 ? ' hol' : ''));
+  const month = Number(ds.slice(5, 7)), day = Number(ds.slice(8));
+  const number = el('span', 'n', String(day));
+  if (ds.slice(0, 7) !== ym) {
+    c.classList.add('out-month');
+    number.replaceChildren(el('small', 'month-prefix', month + '月'), el('span', '', String(day)));
+  }
+  c.append(number, el('span', 't' + (w ? ' wait' : ''), mine ? (w ? '申請中' : ma && mp ? '早晚' : ma ? '早班' : '晚班') : ''));
+  if (holiday) c.classList.add('in-holiday');
+  if (hasEvent) c.classList.add('evd');
+  const nm = el('span', 'nms');
+  for (const [shift, k] of [['am', ka], ['pm', kp]]) {
+    const x = el('span', 'nm' + (R[k] === me ? ' mine' : ''));
+    x.append(shiftIcon(shift), el('span', 'fn', R[k] || '—'), el('span', 'sn', shortName(R[k])));
+    if (R[k] === me && waiting(k)) x.classList.add('wait');
+    if (S.editor && editMode) {
+      x.classList.add('ed');
+      x.onclick = ev => { ev.stopPropagation(); open({ t:'editday', ds, s:shift }) };
+    }
+    nm.append(x);
+  }
+  c.append(nm);
+  c.setAttribute('data-date', ds);
+  c.setAttribute('aria-label', month + ' 月 ' + day + ' 日，早班 ' + (R[ka] || '無') + '，晚班 ' + (R[kp] || '無') + (holiday ? '，' + holiday.name : ''));
+  c.setAttribute('aria-pressed', String(ds === selDay));
+  c.onclick = () => {
+    if (S.editor && editMode) { open({ t:'editday', ds, s:'am' }); return }
+    highlightedHoliday = '';
+    ym = ds.slice(0, 7);
+    selDay = selDay === ds ? '' : ds;
+    render();
+    if (selDay) $('dayh').scrollIntoView({block:window.innerWidth < 960 ? 'start' : 'nearest'});
+  };
+  return c;
+}
+
+function renderHolidayCalendar(days, R, today, lead, nDays, eventDates) {
+  calendarAsOf = today;
+  const first = ym + '-01', last = ym + '-' + nDays;
+  const holidays = (S.holidays || []).filter(h => h.start <= last && first <= h.end).sort((a, b) => a.start.localeCompare(b.start));
+  const normalLength = Math.ceil((lead + nDays) / 7) * 7;
+  // 月底落在星期日時也補上跨月連假的下一週；跨很多月的自訂假期由翻月接續。
+  const gridEnd = Date.parse(first) + (normalLength - lead - 1) * DAY;
+  const length = normalLength + (holidays.some(h => Date.parse(h.end) > gridEnd) ? 7 : 0);
+  const dates = Array.from({length}, (_, i) => moveCalendarDate(first, i - lead));
+  const marks = dates.map(ds => holidays.find(h => h.start <= ds && ds <= h.end));
+  const cells = dates.map((ds, i) => {
+    if (ds.slice(0, 7) === ym || marks[i]) return calendarDay(ds, marks[i], R, today, eventDates.has(ds));
+    const blank = el('div', 'cal-blank');
+    blank.setAttribute('aria-hidden', 'true');
+    return blank;
+  });
+  const ranges = [];
+  for (let week = 0; week < length; week += 7) {
+    if (!marks.slice(week, week + 7).some(Boolean)) continue;
+    cells.slice(week, week + 7).forEach(c => c.classList.add('holiday-week'));
+    for (let i = week; i < week + 7; i++) {
+      const h = marks[i];
+      if (!h) continue;
+      let end = i + 1;
+      while (end < week + 7 && marks[end] === h) end++;
+      const range = el('div', 'fest-range'), caption = festivalName(h);
+      // 跨格長節名與換行全名同時出現時，每格都須在班名上方留足行高。
+      for (let day = i; day < end; day++) {
+        cells[day].setAttribute('data-fest-caption', caption);
+        cells[day].style.setProperty('--fest-span', String(end - i));
+      }
+      range.setAttribute('aria-hidden', 'true');
+      range.setAttribute('data-festival', holidayIconKey(h));
+      range.setAttribute('data-start', h.start);
+      range.setAttribute('data-from', dates[i]);
+      range.setAttribute('data-to', dates[end - 1]);
+      range.style.gridColumn = (i - week + 1) + ' / ' + (end - week + 1);
+      range.style.gridRow = (week / 7 + 1) + ' / ' + (week / 7 + 2);
+      const middle = el('span', 'fest-middle');
+      middle.append(el('span', 'fest-name', caption));
+      range.append(festivalArt(h, 'print'), middle);
+      ranges.push(range);
+      i = end - 1;
+    }
+  }
+  days.replaceChildren(...cells, ...ranges);
+  renderHolidayCards(holidays, today);
+  showHolidayHighlight();
+}
+
 function renderMonthNav() {
   const nav = $("mon");
   nav.hidden = false;
@@ -743,7 +1040,7 @@ function renderMonthNav() {
     if (offset) b.append(icon('chev', offset < 0 ? 's previous' : 's'));
     b.onclick = () => {
       ym = offset ? moveCalendarDate(ym + '-01', 0, offset).slice(0, 7) : todayStr().slice(0, 7);
-      selDay = '';
+      selDay = ''; highlightedHoliday = '';
       render();
     };
     return b;
@@ -760,7 +1057,7 @@ function render() {
   const R = roster(), monthKeys = rosterKeys().filter(k => k.slice(0, 7) === ym), mk = monthKeys.filter(k => R[k] === me), today = todayStr(), mo = +ym.slice(5), y = +ym.slice(0, 4), firstDay = dateOf(ym + '-01');
   const monthEnd = new Date(firstDay); monthEnd.setMonth(monthEnd.getMonth() + 1, 0);
   const nDays = monthEnd.getDate();
-  const evOn = d => (S.events || []).filter(e => e.date === d);
+  const eventDates = new Set((S.events || []).map(e => e.date));
   $("title").textContent = y + " 年 " + mo + " 月"; $("sub").textContent = me + "・這個月 " + mk.length + " 班" + (monthKeys.length ? "" : "・尚未排班");
   const emptyImport = $('emptyMonthImport');
   emptyImport.hidden = !!monthKeys.length || !canImportRoster();
@@ -831,54 +1128,9 @@ function render() {
   // 澤君 1130「不需要全店清單」：只留月曆，不再顯示切換鈕。
   mode = "cal"; $("viewSeg").replaceChildren(); $("viewSeg").hidden = true;
   $("calView").hidden = false; $("listView").hidden = true;
-  const shortName = name => Array.from(name || "—").slice(-2).join("");
-  const days = $("days"); days.replaceChildren();
+  const days = $("days");
   const lead = (firstDay.getDay() + 6) % 7;
-  const holidays = Array.from({length:nDays}, (_, i) => holidayOn(ym + '-' + String(i + 1).padStart(2, '0')));
-  const holidayWeeks = new Set(holidays.flatMap((h, i) => h ? [Math.floor((lead + i) / 7)] : []));
-  const blankDay = () => {
-    const blank = el('div', 'cal-blank');
-    if (holidayWeeks.has(Math.floor(days.children.length / 7))) blank.classList.add('holiday-week');
-    blank.setAttribute('aria-hidden', 'true');
-    return blank;
-  };
-  for (let i = 0; i < lead; i++) days.append(blankDay());
-  for (let d = 1; d <= nDays; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), ma = R[ka] === me, mp = R[kp] === me, mine = ma || mp, w = (ma && waiting(ka)) || (mp && waiting(kp));
-    const c = el("button", "dc" + (mine ? " me" : "") + (ds === today ? " today" : "") + (ds === selDay ? " sel" : "") + (dateOf(ka).getDay() === 0 ? " hol" : ""));
-    c.append(el("span", "n", String(d)), el("span", "t" + (w ? " wait" : ""), mine ? (w ? "申請中" : ma && mp ? "早晚" : ma ? "早班" : "晚班") : ""));
-    const weekDay = (lead + d - 1) % 7, holiday = holidays[d - 1];
-    // 假期單獨用一行，整週班名對齊；同一週的第一格可借用後面相連的格寬來放全名。
-    if (holidayWeeks.has(Math.floor((lead + d - 1) / 7))) {
-      c.classList.add('holiday-week');
-      const strip = el('span', 'holiday-track');
-      strip.setAttribute('aria-hidden', 'true');
-      if (holiday) {
-        c.classList.add('holiday-date'); strip.classList.add('marked');
-        if (d === 1 || weekDay === 0 || ds === holiday.start) strip.classList.add('begins');
-        if (d === nDays || weekDay === 6 || ds === holiday.end) strip.classList.add('ends');
-        if (strip.classList.contains('begins')) {
-          let span = 1;
-          while (weekDay + span < 7 && holidays[d - 1 + span] === holiday) span++;
-          const caption = holiday.name === '行憲紀念日' ? '聖誕・行憲' : holiday.name;
-          const label = el('span', 'holiday-name');
-          label.append(holidayIcon(holiday), el('span', '', caption));
-          label.style.width = (span * 100) + '%';
-          strip.append(label);
-        }
-      }
-      c.append(strip);
-    }
-    const nm = el("span", "nms"); [["am", ka], ["pm", kp]].forEach(([s, k]) => { const x = el("span", "nm" + (R[k] === me ? " mine" : "")); x.append(shiftIcon(s), el("span", "fn", R[k] || "—"), el("span", "sn", shortName(R[k]))); if (R[k] === me && waiting(k)) x.classList.add("wait");
-      if (S.editor && editMode) { x.classList.add("ed"); x.onclick = ev => { ev.stopPropagation(); open({ t: "editday", ds, s }) } }   // 點到名字就直接開那一班；沒點準也沒關係，點整格一樣會開
-      nm.append(x) }); c.append(nm);
-    if (evOn(ds).length) c.classList.add("evd");   // 有活動：日期變成紅色圓標，不寫字
-    c.setAttribute("data-date", ds);
-    c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無") + (holiday ? "，" + holiday.name : "")); c.onclick = () => { if (S.editor && editMode) { open({ t: "editday", ds, s: "am" }); return }
-      selDay = selDay === ds ? "" : ds; render();
-      if (selDay) $("dayh").scrollIntoView({ block: window.innerWidth < 960 ? "start" : "nearest" });
-    }; days.append(c) }
-
-  for (let tail = (7 - (lead + nDays) % 7) % 7; tail > 0; tail--) days.append(blankDay());
+  renderHolidayCalendar(days, R, today, lead, nDays, eventDates);
 
   // 選到的那一天
   const dh = $("dayh"), dd = $("dayd"); dh.replaceChildren(); dd.replaceChildren(); dh.hidden = dd.hidden = !selDay;
@@ -890,19 +1142,6 @@ function render() {
     cell?.scrollIntoView({block:window.innerWidth < 960 ? 'center' : 'nearest'});
   };
     dh.append(el("b", null, mdw(selDay) + (selDay === today ? "・今天" : "")), xb); dayRows(selDay).forEach(r => dd.append(r)) }
-
-  // 全店班表（手機）：整個月一個畫面看完。glance＝"table" 兩欄對照表；"month" 月曆格
-  const lv = $("listView"); lv.replaceChildren(); lv.className = "group glance " + glance;
-  const cellOf = (ds, k, full) => { const x = el("span", "p" + (R[k] === me ? " me" : "") + (R[k] === me && waiting(k) ? " wait" : ""), full ? (R[k] || "—") : shortName(R[k])); return x };
-  if (glance === "table") { const half = Math.ceil(nDays / 2);
-    [[1, half], [half + 1, nDays]].forEach(([from, to]) => { const col = el("div", "gcol"), hd = el("div", "grow h"), ha = el("span"), hp = el("span"); ha.append(shiftIcon("am")); hp.append(shiftIcon("pm")); hd.append(el("span"), ha, hp); col.append(hd);
-      for (let d = from; d <= to; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), wdn = dateOf(ka).getDay(), r = el("button", "grow" + (ds === today ? " today" : "") + (wdn === 0 ? " hol" : "")), dc = el("span", "d"); dc.append(el("b", null, String(d)), el("small", null, WD[wdn])); if (evOn(ds).length) dc.append(el("i", "ev"));
-        r.append(dc, cellOf(ds, ka, true), cellOf(ds, kp, true)); r.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無")); r.onclick = () => open(S.editor && editMode ? { t: "editday", ds, s: "am" } : { t: "day", ds }); col.append(r) }
-      lv.append(col) });
-  } else { const wkr = el("div", "gwk"); "一二三四五六日".split("").forEach(c => wkr.append(el("span", null, c))); lv.append(wkr); const g = el("div", "gdays"); for (let i = 0; i < lead; i++) g.append(el("span"));
-    for (let d = 1; d <= nDays; d++) { const ds = ym + "-" + String(d).padStart(2, "0"), ka = dkey(ds, "am"), kp = dkey(ds, "pm"), wdn = dateOf(ka).getDay(), c = el("button", "gc" + (ds === today ? " today" : "") + (wdn === 0 ? " hol" : ""));
-      const n = el("b", null, String(d)); c.append(n, cellOf(ds, ka), cellOf(ds, kp)); if (evOn(ds).length) c.append(el("i", "ev")); c.setAttribute("aria-label", mo + " 月 " + d + " 日，早班 " + (R[ka] || "無") + "，晚班 " + (R[kp] || "無")); c.onclick = () => open(S.editor && editMode ? { t: "editday", ds, s: "am" } : { t: "day", ds }); g.append(c) }
-    lv.append(g) }
 
   // 換班紀錄
   const log = $("log"); log.replaceChildren(); const inM = k => k.slice(0, 7) === ym;
@@ -3189,7 +3428,7 @@ async function shareRecord(type, record) {
       try {
         tab = "roster";
         document.body.classList.add("stale");
-        apply(cached);
+        apply(cached, true);
         $("sub").textContent += "・正在更新班表";
       } catch (e) { document.body.classList.remove("stale") }
       finally { tab = previousTab }
@@ -3211,6 +3450,7 @@ async function shareRecord(type, record) {
     }
     const refreshVisible = (retryGate) => {
       if (document.hidden) return;
+      if (S && calendarAsOf !== todayStr()) render();
       if (view && view.refreshDeadline) view.refreshDeadline();
       if (!busy && (S || retryGate || waitingForApproval)) {
         if (!view) checkVersion();

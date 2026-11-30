@@ -548,7 +548,6 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 @media(min-width:960px) and (max-width:1023.98px){
   .dc{padding-inline:4px}
   .dc .nm{gap:2px;padding-inline:0}
-  .dc .holiday-track{--day-inset:4px}
 }
 /* 澤君 1130 16:57：手機月曆只顯示名字（不含姓）＋太陽月亮，跟原本一樣；電腦才顯示全名。 */
 .dc .nm .sn{display:none}
@@ -645,9 +644,9 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
   .roster-side{display:flex;flex-direction:column;gap:16px;position:sticky;top:20px;grid-column:2;grid-row:2/span 10;min-width:0}
   .roster-side>#next{order:-2}
   .roster-side>.day-detail{order:-1}
-  .days>:not(button){background:var(--card);border-right:.5px solid var(--sep);border-bottom:.5px solid var(--sep)}
+  .days>.cal-blank{background:var(--card);border-right:.5px solid var(--sep);border-bottom:.5px solid var(--sep)}
   .days>:nth-child(7n){border-right:0}
-  .days>:nth-last-child(-n+7){border-bottom:0}
+  .days>:nth-last-child(-n+7 of .dc,.cal-blank){border-bottom:0}
   .roster-side .shift{flex-wrap:wrap}
   .roster-side .shift .act{margin-left:auto}
 }
@@ -974,39 +973,204 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
   .dock-body>.composer-bar{padding:12px 24px}
 }
 </style><style id="holiday-calendar-style">
-/* 日期、假期帶、早晚班各用一層。假期跨格，名字仍屬於自己的日期按鈕。 */
-.holiday-track{--day-inset:0px;display:block;position:relative;align-self:center;width:calc(100% + var(--day-inset) * 2 + .5px);min-height:17px;line-height:17px;font-size:11px;color:#794353;text-align:left;pointer-events:none}
-.holiday-track.marked{background:#f6e9ed}
-.holiday-track.begins{border-top-left-radius:10px;border-bottom-left-radius:10px}
-.holiday-track.ends{border-top-right-radius:10px;border-bottom-right-radius:10px}
-.holiday-name{display:flex;flex-wrap:wrap;align-items:center;align-content:start;column-gap:.24em;position:relative;z-index:1;box-sizing:border-box;max-width:100%;padding:0 5px;font-weight:600}
-.holiday-name>span{max-width:100%;overflow-wrap:anywhere}
-.ic.holiday-icon{color:#794353}
-.holiday-name>.holiday-icon,.shared-holiday>.holiday-icon{width:1.15em;height:1.15em}
+/* 當日明細、分享及管理頁沿用原有的假期標示。 */
+.ic.holiday-icon,.holiday-detail .main b{color:#794353}
 .shared-holiday,.share-selected .shared-holiday{display:inline;color:#794353}
-.shared-holiday>.holiday-icon{vertical-align:-.18em;margin-right:.24em}
+.shared-holiday>.holiday-icon{width:1.15em;height:1.15em;vertical-align:-.18em;margin-right:.24em}
 .holiday-icon-field{display:grid;grid-template-columns:1fr;row-gap:6px;align-items:center}
 .holiday-icon-field select,.holiday-icon-field .holiday-icon-preview{grid-area:2/1}
 .holiday-icon-field select{padding-inline-start:44px}
 .holiday-icon-preview{pointer-events:none;margin-inline-start:12px;display:flex;align-items:center}
-.dc.holiday-date{overflow:visible}
-.dc.holiday-date:not(.today):not(.evd) .n{color:#794353!important}
-.holiday-detail .main b{color:#794353}
 .holiday-list .main b,.holiday-list .main span{white-space:normal;overflow-wrap:anywhere}
-@media(min-width:960px){.holiday-track{--day-inset:10px;width:calc(100% + var(--day-inset) * 2 + 1px);min-height:20px;line-height:20px;font-size:14px}}
-@media(min-width:1024px){.holiday-track{--day-inset:clamp(6px,.65vw,14px)}}
-@media(max-width:959.98px){
-  body.editing .days:has(.holiday-date){column-gap:0}
-  .dc:has(>.holiday-track)>.nms{margin-top:auto}
+
+[data-festival="fir"], [data-festival="sprig"], [data-festival="zongzi"] {
+  --festival-ink: #245442;
+  --festival-tone: #66947c;
+  --festival-print: #a2bfac;
+  --festival-tint: #dcece2;
+  --festival-paper: #f1f7f1;
+  --festival-gold: #d4ae60;
 }
-@media(max-width:359px){.holiday-name{padding-inline:2px}}
-@supports(grid-template-rows:subgrid){
-  .days>.holiday-week{grid-row:span 3}
-  .dc.holiday-week{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;align-items:start;justify-items:center}
-  .holiday-week .holiday-track{justify-self:center;align-self:stretch}
-  .holiday-week .holiday-name{max-width:none}
-  .days .dc.holiday-week>.nms{margin-top:0}
-  @media(min-width:960px){.dc.holiday-week{justify-items:stretch}}
+[data-festival="lantern"], [data-festival="flag"] {
+  --festival-ink: #813b30;
+  --festival-tone: #bd7055;
+  --festival-print: #cda398;
+  --festival-tint: #f8e3d9;
+  --festival-paper: #fcf2ea;
+  --festival-gold: #e1b46c;
+}
+[data-festival="lily"] {
+  --festival-ink: #514568;
+  --festival-tone: #8c7d9e;
+  --festival-print: #bcb0c7;
+  --festival-tint: #e8e2ee;
+  --festival-paper: #f5f2f7;
+  --festival-gold: #cbb46e;
+}
+[data-festival="moonCloud"], [data-festival="sparkles"], [data-festival="star"] {
+  --festival-ink: #70501d;
+  --festival-tone: #ac8546;
+  --festival-print: #c5b286;
+  --festival-tint: #f6e9c9;
+  --festival-paper: #fbf6e8;
+  --festival-gold: #e4bb62;
+}
+[data-festival="book"], [data-festival="helmet"] {
+  --festival-ink: #374e62;
+  --festival-tone: #758c9b;
+  --festival-print: #abbcca;
+  --festival-tint: #e3ebef;
+  --festival-paper: #f3f6f8;
+  --festival-gold: #c9805e;
+}
+
+/* C 的彩色字卡。兩張放得下就並排，寬度不足時保留下一張的邊。 */
+#holidayFeature{min-width:0;container:holiday-cards / inline-size}
+#holidayFeature:empty{display:none}
+.fest-gallery{
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(168px,1fr);gap:7px;
+  max-width:100%;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;
+  scrollbar-width:thin;
+}
+.fest-gallery[data-count="2"]{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}
+.fest-gallery[data-count="1"]{grid-template-columns:minmax(0,1fr)}
+.fest-card{
+  --plate-start:45%;--copy-inset:18px;
+  position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;
+  min-width:0;min-height:98px;border-radius:13px;scroll-snap-align:start;text-align:start;
+  color:var(--festival-ink);background:linear-gradient(103deg,var(--festival-paper),var(--festival-tint));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--festival-ink) 12%,transparent);
+}
+.fest-card[aria-pressed="true"],.fest-card:focus-visible{
+  outline:2px solid var(--festival-ink);outline-offset:-2px;
+}
+.fest-gallery[data-count="1"] .fest-card{--plate-start:40%}
+.fest-copy{
+  position:relative;max-width:calc(var(--plate-start) - var(--copy-inset) - 2px);
+  margin:13px 0 14px var(--copy-inset);
+}
+.fest-copy>.fest-name{
+  display:block;font-size:clamp(21px,2.4vw,28px);font-weight:650;line-height:1.24;
+  letter-spacing:-.045em;overflow-wrap:anywhere;
+}
+.fest-time{display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px;margin-top:7px;font-size:12px;line-height:1.3}
+.fest-dates{white-space:nowrap}
+.fest-dates{font-weight:590}
+.fest-count{display:inline-flex;align-items:center;gap:8px;max-width:100%}
+.fest-count::before{content:"";width:1px;height:10px;background:var(--festival-tone)}
+.fest-art { position: absolute; display: flex; align-items: center; overflow: hidden; pointer-events: none; }
+.fest-art svg { flex: none; display: block; }
+.fest-art-plate {
+  z-index: -1;
+  inset: 0 0 0 var(--plate-start);
+  justify-content: center;
+  color: var(--festival-ink);
+}
+.fest-gallery[data-count="1"] .fest-art-plate { justify-content: flex-end; }
+.fest-art-plate svg { width: 100%; height: 121%; stroke-width: 1.2; }
+.fest-gallery[data-count="1"] .fest-art-plate svg { width: min(104%, 420px); height: 140%; }
+.fest-art-plate .fest-deep { fill: var(--festival-tone); }
+.fest-art-plate .fest-accent { fill: var(--festival-gold); }
+.fest-art-plate .fest-petal { fill: var(--festival-paper); }
+.fest-art-plate .fest-haze { fill: var(--festival-print); fill-opacity: .62; stroke: none; }
+.fest-art-plate .fest-etch { stroke: var(--festival-paper); stroke-width: 1; }
+.fest-art-plate .fest-fine { stroke-width: .95; }
+.fest-art-plate .fest-symbol{stroke:var(--festival-ink);fill:var(--festival-print);fill-opacity:.46}
+@container holiday-cards (max-width:550px){
+  .fest-gallery{gap:5px}
+  .fest-gallery:not([data-count="1"]) .fest-card{--plate-start:max(44%,91px);--copy-inset:12px;min-height:92px}
+  .fest-gallery:not([data-count="1"]) .fest-art-plate{opacity:.88;align-items:flex-start}
+  .fest-gallery:not([data-count="1"]) .fest-art-plate svg{width:128%;height:77%}
+  .fest-gallery:not([data-count="1"]) .fest-time{
+    flex-direction:column;align-items:flex-start;gap:1px;margin-top:3px;font-size:11px;
+  }
+  .fest-gallery:not([data-count="1"]) .fest-count::before{display:none}
+  .fest-gallery:not([data-count="1"]):not([data-count="2"]){grid-auto-columns:83%}
+  .fest-gallery[data-count="1"] .fest-card{--plate-start:51%;--copy-inset:13px;min-height:83px}
+}
+@container holiday-cards (max-width:336px){
+  .fest-gallery[data-count="2"]{grid-template-columns:none;grid-auto-columns:84%}
+  .fest-gallery[data-count="1"] .fest-time{flex-direction:column;align-items:flex-start;gap:1px}
+  .fest-gallery[data-count="1"] .fest-count::before{display:none}
+}
+
+/* D 的整段線稿由週列定位；繪圖不攔點擊，數字和兩班永遠在上層。 */
+.days{
+  position:relative;isolation:isolate;
+  --fest-ink-size:11px;--fest-line:14px;--fest-label-y:30px;--fest-pad-x:0px;--fest-border:0px;
+  --fest-inset:3px;--fest-dash:4px;--fest-gap:2px;
+}
+.fest-range{
+  position:absolute;inset:0;z-index:1;pointer-events:none;overflow:hidden;user-select:none;
+  color:var(--festival-ink);container:festival-range / inline-size;
+}
+.fest-range.is-highlighted::after{content:"";position:absolute;inset:1px;border:2px solid var(--festival-ink);border-radius:8px}
+.fest-art-print{inset:1px 0;justify-content:center;color:color-mix(in srgb,var(--festival-print) 81%,white)}
+.fest-art-print svg{width:clamp(160px,100%,540px);height:140%;stroke-width:1.6}
+.fest-art-print :is(.fest-deep,.fest-accent,.fest-petal){fill:white}
+.fest-art-print :is(.fest-fine,.fest-etch){stroke-width:1.3}
+.fest-art-print .fest-haze{fill:none}
+@container festival-range (max-width:99px){
+  .fest-art-print svg{width:163px;height:112%}
+}
+.fest-middle{
+  position:absolute;top:var(--fest-label-y);inset-inline:var(--fest-inset);
+  display:flex;align-items:flex-start;gap:var(--fest-gap);
+  color:color-mix(in srgb,var(--festival-ink) 68%,#141819);
+}
+.fest-middle::before{
+  content:"";flex:0 0 var(--fest-dash);margin-top:calc(var(--fest-line) / 2);
+  height:1.5px;background:currentColor;
+}
+.fest-middle>.fest-name,.dc.holiday-week::after{
+  font-size:var(--fest-ink-size);font-weight:620;line-height:var(--fest-line);overflow-wrap:anywhere;
+}
+.fest-middle>.fest-name{max-width:100%;min-width:0;background:white;border-radius:2px}
+.dc.holiday-week{overflow:hidden}
+.dc.holiday-week::after{
+  /* 用與可見節名相同的排字為該週留高；最長 24 字的自訂假期也能完整換行。 */
+  content:attr(data-fest-caption);order:1;flex:none;align-self:flex-start;visibility:hidden;
+  width:calc((100% + 2 * var(--fest-pad-x) + var(--fest-border)) * var(--fest-span,1) - 2 * var(--fest-inset) - var(--fest-dash) - var(--fest-gap));
+  min-height:var(--fest-line);
+}
+.dc.holiday-week>.nms{order:2;margin-top:auto}
+.dc .n,.dc .nms{position:relative;z-index:2}
+.dc:not(.today):not(.evd) .n{color:#343b44!important}
+.dc.out-month .n{width:auto;max-width:100%;gap:1px}
+.dc.out-month:not(.today):not(.evd) .n{color:#464f58!important}
+.dc .month-prefix{font-size:9px;font-weight:500}
+.days>.dc.sel{box-shadow:none}
+body:not(.editing) .days>.dc.sel{background:transparent}
+.dc.sel::before{
+  content:"";position:absolute;inset:1px;z-index:3;border:1.5px solid #557494;
+  border-radius:10px;pointer-events:none;
+}
+.days .dc:active{filter:none}
+.dc .nm.mine{width:fit-content;max-width:100%;border-radius:5px;background:#155db5;color:white}
+.dc .nm.mine.wait{background:#904707}
+.dc .nm.ed:not(.mine){background:#e5effc;color:#164e89}
+.dc .nm.mine .ic{color:white}
+@media(min-width:960px){
+  #calView:not([hidden]){display:flex;min-width:0;grid-column:1;grid-row:2/span 10;gap:12px}
+  .days{
+    --fest-ink-size:12px;--fest-line:16px;--fest-label-y:42px;--fest-pad-x:10px;--fest-border:1px;
+    --fest-inset:7px;--fest-dash:11px;--fest-gap:4px;
+  }
+  .dc.out-month .n{align-self:flex-start;min-width:28px;padding-inline:2px}
+  .dc .month-prefix{font-size:11px}
+  .dc .nm.mine{padding-inline:3px}
+}
+@media(max-width:359px){
+  .days{--fest-inset:1px;--fest-dash:2px;--fest-gap:1px}
+  body.editing .days{--fest-ink-size:10.5px}
+}
+@media(min-width:960px) and (max-width:1023.98px){
+  .days{--fest-pad-x:4px;--fest-inset:2px;--fest-dash:4px;--fest-gap:2px;--fest-ink-size:11px}
+  .dc .nm.ed{margin-inline:0}
+  .dc .nm.mine{padding-inline:0}
+}
+@media(min-width:1024px){
+  .days{--fest-label-y:45px;--fest-pad-x:clamp(6px,.65vw,14px)}
 }
 </style></head><body>
 <div class="app" id="app" inert>
@@ -1023,6 +1187,7 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
     <section class="sec roster-calendar" id="rosterCalendar">
       <div class="seg" id="viewSeg" hidden></div>
       <div id="calView" class="sec">
+        <div id="holidayFeature"></div>
         <div class="group cal"><div class="wk"><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div></div><div class="days" id="days"></div></div>
         <p class="key">上排是早班，下排是晚班，紅色日期有活動。點日期看當天值班，再點一次收起。</p>
       </div>
@@ -1073,7 +1238,7 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 </div>
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="config.js?v=46"></script>
-<script src="parse.js?v=46"></script>
-<script src="app.js?v=46"></script>
+<script src="config.js?v=47"></script>
+<script src="parse.js?v=47"></script>
+<script src="app.js?v=47"></script>
 </body></html>
