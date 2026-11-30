@@ -567,9 +567,11 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
   .dock-body>.obar{padding-inline:24px}
 }
 .dc .nm .fn{min-width:0;font-weight:400;overflow-wrap:anywhere;white-space:normal}
-@media(max-width:439px){
-  .dc .nm .ic{display:none}
-  .dc .nm{padding-inline:1px}
+/* 澤君 1130 16:57：手機月曆只顯示名字（不含姓）＋太陽月亮，跟原本一樣；電腦才顯示全名。 */
+.dc .nm .sn{display:none}
+@media(max-width:959.98px){
+  .dc .nm .fn{display:none}
+  .dc .nm .sn{display:inline;white-space:nowrap}
 }
 .roster-sheet .sbody{overflow-wrap:anywhere}
 .roster-sheet .sbody>*,.roster-sheet .field{min-width:0}
@@ -595,7 +597,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 .share-dates button:disabled{color:var(--label3);cursor:default}
 .share-presets button:active,.share-calendar button:active{background:var(--fill2)}
 .share-selected{display:grid;gap:4px;font-size:15px}
-.share-selected span{color:var(--label2);overflow-wrap:anywhere}
+.share-selected>span{color:var(--label2);overflow-wrap:anywhere}
 .shared-day h4{padding:12px 16px 4px}
 .shared-day .shared-name{font-size:17px;font-weight:400;color:var(--label);white-space:normal;overflow-wrap:anywhere}
 .roster-section .main b{white-space:normal;overflow-wrap:anywhere}
@@ -625,6 +627,7 @@ body.busy:not(.stale) .queue-submit:enabled{pointer-events:auto;opacity:1}
 }
 .roster-side{display:contents}
 .roster-calendar{order:1}
+#emptyMonthImport{margin-top:8px}
 .day-detail,#logSecMine{order:2}
 .day-detail{display:flex;flex-direction:column;gap:8px;min-width:0}
 .day-detail:has(#dayh[hidden]){display:none}
@@ -793,7 +796,16 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 .holiday-track.marked{background:#f6e9ed}
 .holiday-track.begins{border-top-left-radius:10px;border-bottom-left-radius:10px}
 .holiday-track.ends{border-top-right-radius:10px;border-bottom-right-radius:10px}
-.holiday-name{display:block;position:relative;z-index:1;box-sizing:border-box;padding:0 5px;font-weight:600;overflow-wrap:anywhere}
+.holiday-name{display:flex;flex-wrap:wrap;align-items:center;align-content:start;column-gap:.24em;position:relative;z-index:1;box-sizing:border-box;max-width:100%;padding:0 5px;font-weight:600}
+.holiday-name>span{max-width:100%;overflow-wrap:anywhere}
+.ic.holiday-icon{color:#794353}
+.holiday-name>.holiday-icon,.shared-holiday>.holiday-icon{width:1.15em;height:1.15em}
+.shared-holiday,.share-selected .shared-holiday{display:inline;color:#794353}
+.shared-holiday>.holiday-icon{vertical-align:-.18em;margin-right:.24em}
+.holiday-icon-field{display:grid;grid-template-columns:1fr;row-gap:6px;align-items:center}
+.holiday-icon-field select,.holiday-icon-field .holiday-icon-preview{grid-area:2/1}
+.holiday-icon-field select{padding-inline-start:44px}
+.holiday-icon-preview{pointer-events:none;margin-inline-start:12px;display:flex;align-items:center}
 .dc.holiday-date{overflow:visible}
 .dc.holiday-date:not(.today):not(.evd) .n{color:#794353!important}
 .holiday-detail .main b{color:#794353}
@@ -805,11 +817,19 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
   .dc:has(>.holiday-track)>.nms{margin-top:auto}
 }
 @media(max-width:359px){.holiday-name{padding-inline:2px}}
+@supports(grid-template-rows:subgrid){
+  .days>.holiday-week{grid-row:span 3}
+  .dc.holiday-week{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;align-items:start;justify-items:center}
+  .holiday-week .holiday-track{justify-self:center;align-self:stretch}
+  .holiday-week .holiday-name{max-width:none}
+  .days .dc.holiday-week>.nms{margin-top:0}
+  @media(min-width:960px){.dc.holiday-week{justify-items:stretch}}
+}
 </style></head><body>
 <div class="app" id="app" inert>
   <!-- 班表 -->
   <div class="page" id="p-roster">
-    <div class="head"><div><h1 id="title" aria-live="polite">值班</h1><p id="sub"></p></div><nav class="mon" id="mon" aria-label="班表月份" hidden></nav></div>
+    <div class="head"><div><h1 id="title" aria-live="polite">值班</h1><p id="sub"></p><button type="button" class="act" id="emptyMonthImport" hidden>匯入班表</button></div><nav class="mon" id="mon" aria-label="班表月份" hidden></nav></div>
     <div class="roster-side" id="rosterSide">
       <section class="sec" id="pendSec" hidden><h2>等你核准</h2><div id="pend" class="group"></div></section>
       <section class="sec" id="inboxSec" hidden><h2>有人想跟你換班</h2><div id="inbox" class="sec"></div></section>
@@ -853,7 +873,7 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
   <div class="page" id="p-admin" hidden>
     <div class="head"><div><h1>管理</h1></div></div>
     <section class="sec" id="adminPendSec" hidden><h2>等你核准</h2><div id="adminPend" class="group"></div></section>
-    <section class="sec roster-section" id="rosterImportSec" hidden><h2>匯入秘書班表</h2><div class="group" id="rosterImportMenu"></div></section>
+    <section class="sec roster-section" id="rosterImportSec" hidden><h2>班表管理</h2><div class="group" id="rosterImportMenu"></div></section>
     <section class="sec" id="holidaySec" hidden><h2>行事曆</h2><div class="group"><button type="button" class="row link" id="holidayManage"><span class="main"><b>管理假期</b></span></button></div></section>
     <section class="sec" id="dayReminderSec" hidden><h2>值班提醒</h2><div class="group"><button type="button" class="row link" id="dayReminderEdit"><span class="main"><b>編輯提醒清單</b></span></button></div></section>
     <section class="sec" id="adminLogSec"><div id="adminLog" class="group"></div><p class="foot">誰登入、誰選了名字、誰申請換班、誰發公告，都會記下來。</p></section>
@@ -868,7 +888,7 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 </div>
 <div class="gate" id="gate"><h2 id="gt">載入中</h2><p id="gp"></p><div class="group" id="gl" hidden></div><div class="btns" id="gb" hidden></div></div>
 <div class="toast" id="toast" role="status"></div>
-<script src="config.js?v=43"></script>
-<script src="parse.js?v=43"></script>
-<script src="app.js?v=43"></script>
+<script src="config.js?v=45"></script>
+<script src="parse.js?v=45"></script>
+<script src="app.js?v=45"></script>
 </body></html>
