@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 72;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 73;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -2560,7 +2560,7 @@ function render() {
   mine0.forEach(w => { const d = el("div", "note"); d.append(el("small", null, w.at + (w.anon ? "・不具名" : "")), el("p", null, w.text));
     if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "澤君回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } else d.append(el("small", "pending", "還沒回覆")); mw.append(d) });
   $("wishSec").hidden = !S.wishes; $("wishList").replaceChildren();
-  if (S.wishes) { const ws = S.wishes.slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = (S.wishReadOnly ? "12/2 起的願望（" : "大家的願望（") + ws.length + "）";
+  if (S.wishes) { const ws = S.wishes.slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
     ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by)); if (!S.wishReadOnly) h.append(act(w.reply ? "改回覆" : "回覆", () => open({ t: "reply", w })), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true));
       d.append(h, el("small", null, w.at), el("p", null, w.text)); if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, (S.wishReadOnly ? "澤君的回覆" : "你的回覆") + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } wl.append(d) });
     if (!ws.length) wl.append(el("div", "empty", "還沒有人許願")) }
