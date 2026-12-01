@@ -1272,13 +1272,14 @@ body .days>.dc.sel{background:transparent}
   }
   .day-detail {
     position:fixed;inset-inline:0;bottom:0;pointer-events:auto;
-    width:100%;max-width:520px;margin-inline:auto;max-height:50vh;max-height:var(--day-max-height,50dvh);
+    width:100%;max-width:520px;margin-inline:auto;max-height:min(72vh,calc(100% - 96px));max-height:var(--day-max-height,min(72dvh,calc(100% - 96px)));
     gap:0;padding:0 max(12px,env(safe-area-inset-right)) 3px max(12px,env(safe-area-inset-left));
     background:#fff;border:1px solid rgba(75,83,96,.15);border-bottom:0;border-radius:20px 20px 0 0;
     box-shadow:0 -5px 20px rgba(28,39,55,.13);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)
   }
   .day-detail::after {
-    content:"";position:absolute;inset:100% -1px auto;height:50vh;background:inherit;pointer-events:none
+    /* 從長日換到短日時，面板下方的底色要一路接到分頁列。 */
+    content:"";position:absolute;inset:100% -1px auto;height:72vh;background:inherit;pointer-events:none
   }
   .day-detail .dayh {
     position:relative;flex:none;min-height:54px;padding:8px 0 1px;gap:4px;
@@ -1535,7 +1536,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=64"></script>
-<script src="parse.js?v=64"></script>
-<script src="app.js?v=64"></script>
+<script src="config.js?v=65"></script>
+<script src="parse.js?v=65"></script>
+<script src="app.js?v=65"></script>
 </body></html>

@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 64;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 65;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -1769,7 +1769,7 @@ const dayPanel = (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const omega = 2 * Math.PI / .32; // response 0.32 秒，臨界阻尼 1.0
   let shown = '', closing = false, y = 0, speed = 0, frame = 0, last = 0;
-  let gesture = null, extraRoom = 0, autoScroll = false, preferredHeight = null;
+  let gesture = null, extraRoom = 0, autoScroll = false, openingY = null, returning = false;
   let fadeFrame = 0, layers = [];
   const travel = () => panel.offsetHeight + 20;
 
@@ -1789,8 +1789,8 @@ const dayPanel = (() => {
     shown = ''; closing = false; gesture = null; y = speed = 0;
     header.hidden = body.hidden = true;
     header.replaceChildren(); body.replaceChildren();
-    panel.style.transform = panel.style.opacity = panel.style.maxHeight = '';
-    preferredHeight = null;
+    panel.style.transform = panel.style.opacity = '';
+    openingY = null; returning = false;
     body.inert = false;
   }
   function advance(time) {
@@ -1803,7 +1803,11 @@ const dayPanel = (() => {
     speed = (speed - omega * tail * dt) * decay;
     if (distance * (y - target) <= 0 || (Math.abs(y - target) < .2 && Math.abs(speed) < 3)) {
       y = target; speed = 0;
-      if (closing) reset(); else paint();
+      if (closing) {
+        // WebKit 的平順捲動可能提早幾個像素停下，面板完全收起時對齊一次。
+        if (returning && tab === 'roster' && !tour) window.scrollTo({top:openingY, behavior:'instant'});
+        reset();
+      } else paint();
       return;
     }
     paint();
@@ -1858,14 +1862,14 @@ const dayPanel = (() => {
     }
     const first = !shown, changed = !first && shown !== date, oldHeight = panel.offsetHeight;
     if (changed) crossfade();
-    if (first || changed || closing) {
-      const max = preferredHeight?.date === date && preferredHeight.height;
-      panel.style.maxHeight = max ? 'min(var(--day-max-height,50vh),' + max + 'px)' : '';
-    }
+    if (first) openingY = scrollY;
+    if (closing) stopAutoScroll();
     if (first || changed) body.scrollTop = 0;
     shown = date;
     body.inert = false;
     draw();
+    fit();
+    if (!first && !changed && !closing && panel.offsetHeight > oldHeight) revealWeek();
     if (first) { y = travel(); speed = 0; paint() }
     const heightChange = changed && !reduced.matches ? panel.offsetHeight - oldHeight : 0;
     if (heightChange) { y += heightChange; paint() }
@@ -1885,29 +1889,39 @@ const dayPanel = (() => {
     const viewport = window.visualViewport;
     if (viewport && viewport.scale !== 1) return;
     const height = viewport?.height || innerHeight;
-    const style = document.documentElement.style;
+    const style = document.documentElement.style, visibleBottom = (viewport?.offsetTop || 0) + height;
+    // 分頁列的實測高度已包含 iPhone 底部安全區。
     const tabHeight = $('navigation').getBoundingClientRect().height;
-    style.setProperty('--day-dock-height', ((viewport?.offsetTop || 0) + height - tabHeight) + 'px');
-    style.setProperty('--day-max-height', (height / 2) + 'px');
-    style.setProperty('--day-browser-inset', Math.max(0,innerHeight - (viewport?.offsetTop || 0) - height) + 'px');
+    const available = height - tabHeight;
+    const weekHeight = $('days').querySelector('.dc.sel')?.offsetHeight || 0;
+    const panelChrome = panel.offsetHeight - body.clientHeight;
+    // 極長的活動週仍保留 240px 給明細捲動；一般週整列留在面板上方。
+    const reserve = Math.max(96, Math.min(weekHeight, available - panelChrome - 240));
+    const limit = Math.max(0, Math.floor(Math.min(height * .72, available - reserve)));
+    const dock = (visibleBottom - tabHeight) + 'px', max = limit + 'px';
+    const changed = style.getPropertyValue('--day-dock-height') !== dock || style.getPropertyValue('--day-max-height') !== max;
+    style.setProperty('--day-dock-height', dock);
+    style.setProperty('--day-max-height', max);
+    style.setProperty('--day-browser-inset', Math.max(0,innerHeight - visibleBottom) + 'px');
+    return changed;
   }
   function stopAutoScroll() {
-    if (autoScroll) window.scrollTo({top:scrollY, behavior:'instant'});
-    autoScroll = false;
+    if (autoScroll || returning) window.scrollTo({top:scrollY, behavior:'instant'});
+    autoScroll = returning = false;
   }
-  function fitBeside(cell) {
-    const room = Math.floor($('navigation').getBoundingClientRect().top - cell.getBoundingClientRect().bottom);
-    // 下方還能顯示標題和兩列時，就用這段空間。更靠近分頁列才需要移動月曆。
-    preferredHeight = {date:cell.dataset.date, height:room >= 150 ? room : 0};
+  function restoreScroll() {
+    if (openingY === null || scrollY === openingY) return;
+    returning = true;
+    window.scrollTo({top:openingY, behavior:reduced.matches ? 'instant' : 'smooth'});
   }
-  function revealWeek(cell, direct) {
-    if (!cell || !shown) return;
+  function revealWeek(cell = $('days').querySelector('.dc.sel')) {
+    if (!cell || !shown || closing || tab !== 'roster' || tour || view) return;
     stopAutoScroll();
     const row = cell.getBoundingClientRect();
     const top = $('navigation').getBoundingClientRect().top - panel.offsetHeight;
-    const delta = row.bottom > top ? row.bottom - top : direct ? 0 : Math.min(0, row.top - (window.visualViewport?.offsetTop || 0));
+    const delta = row.bottom > top ? row.bottom - top : Math.min(0, row.top - (window.visualViewport?.offsetTop || 0));
     if (Math.abs(delta) < 1) return;
-    // 最後一週也要能剛好移出面板。只補缺少的捲動空間，收起當下保留使用者的位置。
+    // 最後一週也只捲到剛好露出，頁尾再留 12px。
     const missing = Math.ceil(scrollY + delta + innerHeight + 12 - document.documentElement.scrollHeight);
     if (missing > 0) setRoom(extraRoom + missing);
     autoScroll = true;
@@ -1921,14 +1935,15 @@ const dayPanel = (() => {
     if (extraRoom && !selDay && document.documentElement.scrollHeight - innerHeight - extraRoom >= scrollY + 1) setRoom(0);
   }, {passive:true});
   window.addEventListener('scrollend', () => { autoScroll = false });
-  window.addEventListener('resize', fit);
-  window.visualViewport?.addEventListener('resize', fit);
-  window.visualViewport?.addEventListener('scroll', fit);
-  body.addEventListener('focusout', () => requestAnimationFrame(fit));
+  function refit() { if (fit()) revealWeek() }
+  window.addEventListener('resize', refit);
+  window.visualViewport?.addEventListener('resize', refit);
+  window.visualViewport?.addEventListener('scroll', refit);
+  body.addEventListener('focusout', () => requestAnimationFrame(refit));
   mobileDay.addEventListener('change', () => {
     reset(); mount(); setRoom(0); fit(); if (S) render();
   });
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe($('navigation'));
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(refit).observe($('navigation'));
   mount(); fit();
 
   function start(point, time, id) {
@@ -1994,7 +2009,7 @@ const dayPanel = (() => {
   for (const type of ['touchend','touchcancel']) body.addEventListener(type, e => {
     if (gesture?.id === 'touch') release(e.changedTouches[0],e.timeStamp,type === 'touchcancel');
   });
-  return {renderDay, fitBeside, revealWeek, reset};
+  return {renderDay, restoreScroll, revealWeek, reset};
 })();
 
 function dismissDay() {
@@ -2003,7 +2018,8 @@ function dismissDay() {
   calendarEditor = null; selDay = ''; render();
   const cell = $('days').querySelector('[data-date="' + date + '"]');
   cell?.focus({preventScroll:true});
-  if (!mobileDay.matches) cell?.scrollIntoView({block:innerWidth < 960 ? 'center' : 'nearest'});
+  if (mobileDay.matches) dayPanel.restoreScroll();
+  else cell?.scrollIntoView({block:innerWidth < 960 ? 'center' : 'nearest'});
 }
 
 function renderSelectedDay(today) {
@@ -2030,11 +2046,11 @@ function renderSelectedDay(today) {
   });
 }
 
-function revealDayDetail(direct = false) {
+function revealDayDetail() {
   if (mobileDay.matches) {
     const cell = $('days').querySelector('.dc.sel');
     cell?.focus({preventScroll:true});
-    dayPanel.revealWeek(cell,direct);
+    dayPanel.revealWeek(cell);
     return;
   }
   $("dayh").focus({preventScroll:true});
@@ -2111,11 +2127,11 @@ function calendarDay(ds, holiday, R, today, eventNames) {
     linkedShiftKey = null;
     highlightedHoliday = '';
     ym = ds.slice(0, 7);
+    if (selDay === ds && mobileDay.matches) { dismissDay(); return }
     selDay = selDay === ds ? '' : ds;
-    if (selDay && mobileDay.matches) dayPanel.fitBeside(c);
     if (!selDay) calendarEditor = null;
     render();
-    if (selDay) revealDayDetail(true);
+    if (selDay) revealDayDetail();
     else $('days').querySelector('[data-date="' + ds + '"]')?.focus({preventScroll:true});
   };
   return c;
