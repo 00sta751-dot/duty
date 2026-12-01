@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 62;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 63;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -932,9 +932,57 @@ function hasMonthStoreData(month = ym, state = S) {
     n.leaveDays != null || ['hours','notes','avoidWeekdays'].some(k => n[k]?.length);
 }
 function cleaningAreas(month = ym) { return storeMonth(month).cleaning || [] }
-function myCleaning(area) { return (area.assignees || []).filter(person => person.name === me) }
+const cleaningCompoundSurnames = new Set((
+  '歐陽 司馬 上官 諸葛 夏侯 皇甫 尉遲 公孫 司徒 司空 令狐 慕容 宇文 司寇 東方 南宮 西門 東門 南門 東郭 東野 ' +
+  '端木 軒轅 長孫 獨孤 聞人 百里 呼延 澹臺 澹台 濮陽 淳于 仲孫 太史 太叔 公羊 公冶 公良 公西 公伯 公仲 公叔 公乘 ' +
+  '宗政 鍾離 鐘離 万俟 萬俟 第五 拓跋 單于 赫連 閭丘 鮮于 巫馬 夾谷 梁丘 左丘 穀梁 谷梁 壤駟 樂正 漆雕 子車 段干 ' +
+  '微生 亓官 賀蘭 完顏 耶律 納蘭 羊舌 即墨 宰父 申屠 佟佳 范姜 張簡 張廖 簡余 劉傅 陸費 巫許 ' +
+  '愛新覺羅 葉赫那拉 爱新觉罗 叶赫那拉 ' +
+  '欧阳 司马 诸葛 尉迟 公孙 东方 南宫 西门 东门 南门 东郭 东野 轩辕 长孙 独孤 闻人 濮阳 仲孙 钟离 单于 赫连 ' +
+  '闾丘 鲜于 巫马 夹谷 壤驷 乐正 子车 贺兰 完颜 纳兰 张简 张廖 简余 刘傅 陆费 巫许'
+).split(' '));
+function cleaningNameParts(name) {
+  const chars = Array.from(name);
+  const compound = [4, 2].find(size => chars.length >= size && cleaningCompoundSurnames.has(chars.slice(0, size).join('')));
+  const given = chars.slice(compound || 1);
+  // 紙本只寫末兩字時，長姓名也會撞名；末兩字只用來排除，不能據此認領。
+  const han = /^\p{Script=Han}/u.test(name);
+  return {compound, given:han && given.length >= 2 ? given.join('') : '',
+    lastTwo:han && chars.length > 3 ? chars.slice(-2).join('') : ''};
+}
+function cleaningDisplayNames() {
+  const full = me.trim(), parts = cleaningNameParts(full);
+  const members = (S.members || []).filter(m => typeof m?.name === 'string' && m.status !== '已退回');
+  const title = /^.?店$|(?:店長|店東|店代|店助|經理|協理|副理|襄理|主任|秘書|助理|美編|主管|組長|課長|總監|會計|財務|行政|總務|人資|特助|業助|業務|專員|經紀人|營業員)$/u;
+  const names = new Set();
+  if (!full || title.test(full) || members.filter(m => m.name.trim() === full).length > 1) return names;
+  names.add(full);
+  if (!parts.compound && parts.given && !title.test(parts.given)) names.add(parts.given);
+
+  // 一般成員有班表，有點餐時另有已核准成員；排班者還看得到沒排班的人。
+  const visible = new Set([...Object.values(S.roster), ...(S.rosterNames || []), ...(S.names || []),
+    ...(S.orderParticipants || []), ...members.map(m => m.name)]);
+  for (const value of visible) {
+    const other = typeof value === 'string' && value.trim();
+    if (!other || other === full || title.test(other)) continue;
+    const otherParts = cleaningNameParts(other);
+    names.delete(other);
+    names.delete(otherParts.given);
+    names.delete(otherParts.lastTwo);
+  }
+  return names;
+}
 function personalAreas(month = ym) {
-  return cleaningAreas(month).flatMap(area => myCleaning(area).map(person => [area.name,person.note].filter(Boolean).join(' ')));
+  const matches = new Map(), areas = cleaningAreas(month);
+  if (!areas.length) return matches;
+  const names = cleaningDisplayNames();
+  for (const area of areas) {
+    const people = (area.assignees || []).filter(p => names.has(p.name.trim()));
+    if (!people.length) continue;
+    const notes = new Set(people.map(p => p.note?.trim()).filter(Boolean));
+    matches.set(area, [area.name, [...notes].join('、')].filter(Boolean).join(' '));
+  }
+  return matches;
 }
 function reminderList(month, areaId) {
   return (S.cleaningReminders || []).filter(r => r.month === month && r.areaId === areaId).sort((a,b)=>b.at-a.at);
@@ -990,12 +1038,17 @@ function revealCleaning() {
 function appendCleaningLine(host) {
   const existing = host.querySelector('.my-cleaning');
   if (!cleaningAreas().length) { existing?.remove(); return }
-  const names = personalAreas();
-  const assignment = names.length ? '姓名相符：'+names.join('、') : '查看本月分區';
-  if (existing) { existing.querySelector('b').textContent = assignment; return }
+  const areas = [...personalAreas().values()];
+  const label = areas.length ? '我的清潔區' : '清潔分區';
+  const assignment = areas.length ? areas.slice(0, 2).join('、') + (areas.length > 2 ? '等 '+areas.length+' 區' : '') : '查看本月分區';
+  if (existing) {
+    existing.querySelector('span').textContent = label;
+    existing.querySelector('b').textContent = assignment;
+    return;
+  }
   const link = el('a','my-cleaning next-line');
   link.href = '#store-cleaning';
-  link.append(icon('broom','s'),el('span','','清潔分區'),el('b','',assignment),chev());
+  link.append(icon('broom','s'),el('span','',label),el('b','',assignment),chev());
   link.onclick = e => { e.preventDefault(); revealCleaning() };
   host.append(link);
 }
@@ -1146,7 +1199,7 @@ function renderCleaningAlerts() {
   // 未結提醒跨月可見，清單依當月分配核對目前負責人。
   for (const [month, data] of Object.entries(S.storeOps)) {
     for (const area of data.cleaning || []) {
-      if (!myCleaning(area).length) continue;
+      if (!area.assignees?.some(p => p.name === me)) continue;
       const pending = reminderList(month, area.id).filter(r => !r.handledAt);
       if (!pending.length) continue;
       const handled = act('已處理', () => api('resolveCleaning', {month,areaId:area.id,ids:pending.map(r=>r.id)}, null, null, () => toast('已記下處理時間')));
@@ -1155,16 +1208,22 @@ function renderCleaningAlerts() {
   }
   host.hidden = !host.childElementCount;
 }
-function drawCleaningList(body) {
-  const areas = cleaningAreas().slice().sort((a,b) => Number(!!myCleaning(b).length) - Number(!!myCleaning(a).length));
+function drawCleaningList(body, matches) {
+  const areas = cleaningAreas().slice().sort((a,b) => Number(matches.has(b)) - Number(matches.has(a)));
   if (!areas.length) body.append(el('p','store-empty','本月尚未填寫清潔分配。'));
   for (const area of areas) {
-    const section = el('article','cleaning-area');
+    const section = el('article',matches.has(area) ? 'cleaning-area matched' : 'cleaning-area');
     const title = el('h3','',area.name);
-    if (myCleaning(area).length) title.append(el('small','mine-label','姓名相符'));
+    if (matches.has(area)) title.append(el('small','mine-label','姓名相符'));
     section.append(title);
     if (area.content) section.append(el('p','area-task',area.content));
-    section.append(el('p','area-people',(area.assignees || []).map(p=>[p.name,p.note].filter(Boolean).join(' ')).join('、') || '尚未分配'));
+    const people = el('p','area-people');
+    (area.assignees || []).forEach((person, i, list) => {
+      const label = [person.name, person.note].filter(Boolean).join(' ');
+      people.append(el('span','area-person',label + (i < list.length - 1 ? '、' : '')));
+    });
+    if (!people.childElementCount) people.textContent = '尚未分配';
+    section.append(people);
     if (Array.isArray(S.cleaningReminders)) {
       const reminders = reminderList(ym, area.id);
       const last = reminders[0], line = el('div','area-followup');
@@ -1207,7 +1266,7 @@ function renderStoreBoard() {
   if (!hasMonthStoreData()) { host.hidden = true; return }
   const data = storeMonth(), own = personalAreas(), notices = data.notices || {};
   const leaveDays = notices.leaveDays != null ? '本月可排休 '+notices.leaveDays+' 天' : '尚未填寫排休天數';
-  const summaries = {cleaning:cleaningAreas().length+' 個區域'+(own.length?'｜姓名相符：'+own.join('、'):''),
+  const summaries = {cleaning:cleaningAreas().length+' 個區域'+(own.size?'｜姓名相符：'+[...own.values()].join('、'):''),
     rules:[(notices.hours || []).length?'早晚班時間':'',(data.rules || []).length+' 條規定'].filter(Boolean).join('・'),
     leave:notices.leaveDays != null ? leaveDays : weekLabel(notices.avoidWeekdays), birthdays:(data.birthdays || []).length+' 位', rotations:(data.rotations || []).length+' 筆'};
   const group = el('div','group store-sections');
@@ -1222,7 +1281,7 @@ function renderStoreBoard() {
     section.id='store-'+key; section.open=expandedStore.has(key);
     summary.append(icon({cleaning:'broom',rules:'book',leave:'cal',birthdays:'cake',rotations:'admin'}[key],'s'),main(title,summaries[key]),chev());
     const body = el('div','store-content');
-    if (key === 'cleaning') drawCleaningList(body);
+    if (key === 'cleaning') drawCleaningList(body,own);
     if (key === 'rules') drawRuleList(body,data);
     if (key === 'leave') {
       if (notices.leaveDays != null) body.append(main(leaveDays));
