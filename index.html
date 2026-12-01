@@ -817,6 +817,22 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 .agenda-today .agenda-date b,.agenda-now{color:var(--board-blue)}
 .agenda-time,.agenda-place{display:block;font-size:14px;line-height:1.4}
 .agenda-now{display:inline-block;font:inherit;font-weight:600;margin-inline-start:8px}
+.event-filters{display:flex;min-width:0;max-width:100%;overflow-x:auto;border-bottom:1px solid var(--sep)}
+.event-filters button{flex:1 0 auto;display:flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:48px;
+  padding:6px 4px;border-bottom:2px solid transparent;color:var(--board-muted);font-size:.9375rem;line-height:1.35;white-space:nowrap}
+.event-filters button[aria-pressed="true"]{border-bottom-color:var(--board-blue);color:var(--board-blue);font-weight:600}
+.event-filters button small{font-size:.8125rem;font-variant-numeric:tabular-nums}
+.event-filters button:active{background:var(--group-fill)}
+.event-filters button:focus-visible{outline:2px solid var(--board-blue);outline-offset:-3px}
+.agenda-category>.agenda-heading{padding-block-start:16px;color:var(--label);font-size:1rem;font-weight:600}
+.event-category{display:inline-block;align-self:flex-start;width:fit-content;padding:2px 6px;border-radius:4px;font-size:.75rem;font-weight:550;line-height:1.4;white-space:nowrap}
+.event-category[data-event-category="會議"]{color:#305875;background:#eaf2f6}
+.event-category[data-event-category="課程"]{color:#32604f;background:#eaf3ed}
+.event-category[data-event-category="公司活動"]{color:#794927;background:#f7eee5}
+.event-category[data-event-category="其他"]{color:#555563;background:#efeff2}
+.board-title>.event-category,.row>.event-category{align-self:center}
+@media(max-width:599px){.row:has(>.event-category) .main b{white-space:normal;overflow-wrap:anywhere}}
+@media(max-width:379px){.event-filters button{flex-direction:column;gap:0;padding-block:4px;font-size:.875rem}}
 .board-empty{padding:20px 16px}
 .board-empty b{display:block;font-size:17px;line-height:1.4;font-weight:550}
 .board-empty p{margin:5px 0 0;font-size:15px;line-height:1.5}
@@ -1479,7 +1495,9 @@ body .days>.dc.sel{background:transparent}
   <div class="page" id="p-board" hidden>
     <div class="head"><div><h1>公布欄</h1></div></div>
     <section class="sec"><h2><span>公告</span><button id="addNoteBtn" type="button" aria-label="新增公告" hidden>新增公告</button></h2><div id="notes" class="group"></div></section>
-    <section class="sec"><h2><span>活動</span><span class="agenda-tools"><button id="addEventBtn" type="button" aria-label="新增活動" hidden>新增活動</button></span></h2><div id="events" class="group"></div></section>
+    <section class="sec"><h2><span>活動</span><span class="agenda-tools"><button id="addEventBtn" type="button" aria-label="新增活動" hidden>新增活動</button></span></h2>
+      <div id="eventFilters" class="event-filters" role="group" aria-label="篩選活動分類" hidden></div>
+      <div id="events" class="group"></div></section>
     <section class="sec" id="storeBoard" hidden></section>
   </div>
   <!-- 投票區 -->
@@ -1536,7 +1554,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=67"></script>
-<script src="parse.js?v=67"></script>
-<script src="app.js?v=67"></script>
+<script src="config.js?v=68"></script>
+<script src="parse.js?v=68"></script>
+<script src="app.js?v=68"></script>
 </body></html>

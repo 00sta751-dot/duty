@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 67;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 68;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -415,7 +415,7 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     const scope = afterLogin && c.session ? c.subject || confirmedState?.wishScope : confirmedState?.wishScope;
     const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const shared = sharedRequestTarget();
-    extra = {...extra, storeOpsProtocol:1, orderIdentityProtocol:1, shiftIdentityProtocol:1, boardDeleteProtocol:1, memberIdentityProtocol:1};
+    extra = {...extra, storeOpsProtocol:1, orderIdentityProtocol:1, shiftIdentityProtocol:1, boardDeleteProtocol:1, memberIdentityProtocol:1, eventCategoryProtocol:1};
     if (afterLogin && c.session && c.subject) extra.wishScope = c.subject;
     if (edit?.checkedOrder && (action === 'submitOrder' || action === 'proxyOrder')) {
       extra.checkedOrder = {quantities:extra.quantities};
@@ -477,9 +477,9 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
         const dialog = view;
         const refreshed = await request('state');
         if (refreshed && dialog?.guardedDelete && view === dialog &&
-            (action === 'confirmDelNote' || action === 'confirmDelEvent') &&
+            ['confirmDelNote','confirmDelEvent','confirmDelCategorizedEvent'].includes(action) &&
             /內容已變更|找不到這/.test(j.error)) {
-          open({t:action === 'confirmDelNote' ? 'notice' : 'event', id:extra.id});
+          open({t:action === 'confirmDelNote' ? 'notice' : 'event', id:extra.id, boardOrigin:dialog.boardOrigin});
         }
       }
       return false;
@@ -752,7 +752,7 @@ function readPublicCache() {
     return clean;
   } catch (e) { return null }
 }
-function wipePrivate() { ["storeBoard", "cleaningAlerts", "sheetWarnings", "title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "memberMenu", "notes", "events", "log", "logToggle", "covers", "openShiftList", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
+function wipePrivate() { ["storeBoard", "cleaningAlerts", "sheetWarnings", "title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "listView", "dayh", "dayd", "memberMenu", "notes", "eventFilters", "events", "log", "logToggle", "covers", "openShiftList", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
   if (tour) endTour(false);
   manualTourScope = '';
@@ -925,17 +925,41 @@ function noticeRow(n, seen, recentFrom, today) {
   button.onclick = () => open({t:'notice', id:n.id});
   return button;
 }
+const eventCategoryRules = [
+  ['會議', ['會議','例會']],
+  ['課程', ['課程','課','講座','訓練']],
+  ['公司活動', ['晚會','尾牙','春酒','聚餐','旅遊','菁英會','表揚','慶']]
+];
+const eventCategories = [...eventCategoryRules.map(([category]) => category), '其他'];
+function inferEventCategory(name) {
+  return eventCategoryRules.find(([, words]) => words.some(word => name.includes(word)))?.[0] || '其他';
+}
+function effectiveEventCategory(event) {
+  return eventCategories.includes(event.category) ? event.category : inferEventCategory(event.name);
+}
+function eventCategoryBadge(event) {
+  const category = effectiveEventCategory(event);
+  const badge = el('small', 'event-category', category);
+  badge.dataset.eventCategory = category;
+  return badge;
+}
 function eventRow(e, today) {
   const p = parts(e.date + '|am'), date = el('span', 'agenda-date'), copy = el('span', 'board-copy');
   date.append(el('small', '', p.m + ' 月'), el('b', '', String(p.d)), el('small', '', wk(e.date)));
   const time = el('span', 'agenda-time', e.time || '時間待定');
   if (e.date === today) time.append(el('small', 'agenda-now', '今天'));
-  copy.append(el('b', 'agenda-title', e.name), time);
+  const title = el('b', 'agenda-title', e.name);
+  if (S.eventCategoryProtocol === 1) {
+    const heading = el('span', 'board-title');
+    heading.append(title, eventCategoryBadge(e));
+    copy.append(heading);
+  } else copy.append(title);
+  copy.append(time);
   if (e.place) copy.append(el('span', 'agenda-place', e.place));
   const b = el('button', 'board-row agenda-row' + (e.date === today ? ' agenda-today' : ''));
   b.setAttribute('data-event-id', e.id);
   b.append(date, copy, chev());
-  b.onclick = () => open({t:'event', id:e.id});
+  b.onclick = () => open({t:'event', id:e.id, boardOrigin:S.eventCategoryProtocol === 1});
   return b;
 }
 function boardEmpty(title, description) {
@@ -948,9 +972,10 @@ function boardActions(sb, type, record) {
   if (share) sb.append(share);
   if (!S.admin) return;
   const label = type === 'notice' ? '管理公告' : '管理活動';
-  sb.append(row('link', [main(label), chev()], () => open({t:'boardManage', type, id:record.id})));
+  sb.append(row('link', [main(label), chev()], () => open({t:'boardManage', type, id:record.id, boardOrigin:view?.boardOrigin})));
 }
 let boardHistoryOpen = false;
+let preferredEventFilter = store.get('dutyEventFilter') || '全部';
 // 店務依班表目前選擇的月份顯示。只有後端明示支援時才建立入口。
 const checkedStoreData = new WeakMap();
 function hasStoreOps(state = S) {
@@ -1363,11 +1388,12 @@ function dayStoreRows(out,date) {
 }
 function dayEventRow(e) {
   const copy = main(e.name,[e.time,e.place].filter(Boolean).join('・'));
+  const category = S.eventCategoryProtocol === 1 ? eventCategoryBadge(e) : null;
   if (hasStoreOps() && e.rosterMonth) {
     const label = [({red:'紅字',blue:'藍字'})[e.color],e.starred ? '★' : ''].filter(Boolean).join(' ');
     if (label) copy.append(el('small','source-mark '+(e.color==='red'?'source-red':''),label));
   }
-  return row('link',[icon('board','s'),copy,chev()],()=>open({t:'event',id:e.id}));
+  return row('link',[icon('board','s'),copy,category,chev()],()=>open({t:'event',id:e.id}));
 }
 // 表單保留開啟時的版次。背景更新不可用新版本覆蓋別人剛改的文字。
 function drawStoreSheet(sb, v, head) {
@@ -1401,33 +1427,94 @@ function draftMessage(reason) {
 function renderBoard(today) {
   renderStoreBoard();
   const notes = (S.notes || []).slice().reverse().sort((a,b) => Number(!!b.pin) - Number(!!a.pin) || noticeStamp(b).localeCompare(noticeStamp(a)));
-  const nb = $('notes'), eb = $('events'), seen = readNotices(), recentFrom = moveCalendarDate(today, -2);
+  const nb = $('notes'), seen = readNotices(), recentFrom = moveCalendarDate(today, -2);
   nb.replaceChildren();
   for (const note of notes) nb.append(noticeRow(note, seen, recentFrom, today));
   if (!notes.length) nb.append(boardEmpty('目前沒有公告', '有新的店務通知時，會顯示在這裡。'));
+  renderEventAgenda(today);
+  $('addNoteBtn').hidden = $('addEventBtn').hidden = !S.admin;
+  $('addNoteBtn').onclick = () => open({t:'addNote'});
+  $('addEventBtn').onclick = () => open({t:'addEvent'});
+}
+function eventHistory(count) {
+  const history = el('details', 'agenda-section');
+  const summary = el('summary', 'agenda-heading');
+  summary.append(el('span', '', '已結束'), el('span', 'agenda-count', String(count)), chev());
+  history.append(summary);
+  history.open = boardHistoryOpen;
+  history.ontoggle = () => { if (history.isConnected) boardHistoryOpen = history.open };
+  return history;
+}
+function renderEventAgenda(today, restoreFocus = document.activeElement?.dataset?.eventFilter) {
+  const eb = $('events'), filters = $('eventFilters');
   eb.replaceChildren();
+  filters.replaceChildren();
+  filters.hidden = S.eventCategoryProtocol !== 1;
+  const sorted = (S.events || []).slice().sort((a,b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '', 'zh-TW', {numeric:true}));
+  if (!filters.hidden) {
+    const byCategory = new Map(eventCategories.map(category => [category, []]));
+    for (const event of sorted) byCategory.get(effectiveEventCategory(event)).push(event);
+    const selected = byCategory.get(preferredEventFilter)?.length ? preferredEventFilter : '全部';
+    for (const category of ['全部', ...eventCategories]) {
+      const count = category === '全部' ? sorted.length : byCategory.get(category).length;
+      if (!count && category !== '全部') continue;
+      const button = el('button');
+      button.type = 'button';
+      button.dataset.eventFilter = category;
+      button.setAttribute('aria-pressed', String(category === selected));
+      button.setAttribute('aria-label', category + '，' + count + ' 場');
+      button.append(el('span', '', category), el('small', '', String(count)));
+      button.onclick = () => {
+        preferredEventFilter = category;
+        store.set('dutyEventFilter', category);
+        renderEventAgenda(todayStr(), category);
+      };
+      filters.append(button);
+    }
+    if (restoreFocus) {
+      const button = Array.from(filters.children).find(item => item.dataset.eventFilter === restoreFocus);
+      (button || filters.querySelector('[aria-pressed="true"]'))?.focus({preventScroll:true});
+    }
+    const ended = [];
+    let upcoming = 0;
+    for (const [category, list] of byCategory) {
+      if (selected !== '全部' && selected !== category) continue;
+      const active = [], past = [];
+      for (const event of list) (sharedEventEnded(event) ? past : active).push(event);
+      if (active.length) {
+        eb.append(categorySection(category, active, today));
+        upcoming += active.length;
+      }
+      if (past.length) ended.push([category, past.reverse()]);
+    }
+    if (!upcoming) eb.append(boardEmpty(selected === '全部' ? '近期沒有活動' : selected + '近期沒有場次',
+      '新排定的場次會顯示在這裡。'));
+    if (ended.length) {
+      const history = eventHistory(ended.reduce((sum, [, list]) => sum + list.length, 0));
+      for (const [category, list] of ended) history.append(categorySection(category, list, today, true));
+      eb.append(history);
+    }
+    return;
+  }
   const weekend = moveCalendarDate(today, (7 - dateOf(today).getDay()) % 7);
   const groups = [[], [], []];
-  const sorted = (S.events || []).slice().sort((a,b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '', 'zh-TW', {numeric:true}));
   for (const e of sorted) groups[sharedEventEnded(e) ? 2 : e.date <= weekend ? 0 : 1].push(e);
   if (!groups[0].length && !groups[1].length)
     eb.append(boardEmpty('近期沒有活動', '下次店聚或會議排定後，會列在這裡。'));
   for (const [index, label] of ['這週', '之後', '已結束'].entries()) {
     if (!groups[index].length) continue;
-    const past = index === 2, section = el(past ? 'details' : 'section', 'agenda-section');
-    if (past) {
-      section.open = boardHistoryOpen;
-      const summary = el('summary', 'agenda-heading');
-      summary.append(el('span', '', label), el('span', 'agenda-count', String(groups[index].length)), chev());
-      section.append(summary);
-      section.ontoggle = () => { if (section.isConnected) boardHistoryOpen = section.open };
-    } else section.append(el('h3', 'agenda-heading', label));
+    const past = index === 2, section = past ? eventHistory(groups[index].length) : el('section', 'agenda-section');
+    if (!past) section.append(el('h3', 'agenda-heading', label));
     for (const e of past ? groups[index].reverse() : groups[index]) section.append(eventRow(e, today));
     eb.append(section);
   }
-  $('addNoteBtn').hidden = $('addEventBtn').hidden = !S.admin;
-  $('addNoteBtn').onclick = () => open({t:'addNote'});
-  $('addEventBtn').onclick = () => open({t:'addEvent'});
+}
+function categorySection(category, events, today, history = false) {
+  const group = el('section', 'agenda-section agenda-category');
+  group.dataset.agendaCategory = category;
+  group.append(el(history ? 'h4' : 'h3', 'agenda-heading', category));
+  for (const event of events) group.append(eventRow(event, today));
+  return group;
 }
 function field(label, node) { const f = el("label", "field"); f.append(el("span", null, label), node); return f }
 function input(type, ph, max) { const i = el(type === "area" ? "textarea" : "input"); if (type !== "area") i.type = type; if (ph) i.placeholder = ph; if (max) i.maxLength = max; return i }
@@ -2564,6 +2651,7 @@ function drawSheet() {
     const e = (S.events || []).find(x => x.id === (v.id || v.e?.id));
     if (!e) { head("找不到這個活動", "這個活動已移除。"); return }
     head(e.name, mdw(e.date));
+    if (S.eventCategoryProtocol === 1) $('ss').append(' · ', eventCategoryBadge(e));
     const g = el("div", "group"); g.append(row("", [main(e.time || "未填", "時間")]), row("", [main(e.place || "未填", "地點")])); sb.append(g);
     const mapUrl = /^https:\/\//.test(e.map || "") ? e.map : (e.place ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.place.replace(/[（(]/g, " ").replace(/[）)]/g, " ")) : "");
     if (mapUrl) { const mb = el("a", "btn gray", "開啟 Google 地圖"); mb.href = mapUrl; mb.target = "_blank"; mb.rel = "noopener";
@@ -2579,10 +2667,11 @@ function drawSheet() {
     const title = note ? record.title : record.name;
     head('管理' + noun, title);
     const choices = el('div', 'group');
-    choices.append(row('', [main('編輯' + noun), chev()], () => open({t:note ? 'addNote' : 'addEvent', id:v.id})),
+    choices.append(row('', [main('編輯' + noun), chev()], () => open({t:note ? 'addNote' : 'addEvent', id:v.id, boardOrigin:v.boardOrigin})),
       row('', [main(note ? '刪除這則公告' : '刪除這個活動'), chev()], () => open({
-        t:'del', kind:note ? 'delNote' : 'delEvent', id:record.id, name:title,
-        guardedDelete:S.boardDeleteChecked === true || S.rosterReversalPreview === true,
+        t:'del', kind:note ? 'delNote' : 'delEvent', id:record.id, name:title, boardOrigin:v.boardOrigin,
+        categorizedDelete:!note && S.eventCategoryProtocol === 1,
+        guardedDelete:S.boardDeleteChecked === true || S.rosterReversalPreview === true || (!note && S.eventCategoryProtocol === 1),
         rev:Number.isSafeInteger(record.rev) ? record.rev : 0, before:{...record}
       })));
     sb.append(choices);
@@ -2601,6 +2690,7 @@ function drawSheet() {
     };
     sb.append(field("標題", ti), field("內容", bo), pl, b);
   } else if (v.t === "addEvent") {
+    if (!S.admin) { close(); return }
     const e = v.id && (S.events || []).find(event => event.id === v.id);
     if (v.id && !e) { head("找不到這個活動", "這個活動已移除。"); return }
     head(e ? "編輯活動" : "新增活動", "會顯示在活動清單與班表月曆");
@@ -2612,15 +2702,35 @@ function drawSheet() {
     if (da.type !== 'date') da.placeholder = 'YYYY-MM-DD';
     mp.setAttribute('inputmode','url'); mp.setAttribute('autocapitalize','none'); mp.spellcheck = false;
     [na,tm,pl,mp].forEach(item => item.setAttribute('enterkeyhint','next'));
+    const categorized = S.eventCategoryProtocol === 1;
+    let categorySelect;
+    sb.append(field("名稱", na));
+    if (categorized) {
+      categorySelect = el('select', 'community-select');
+      categorySelect.id = 'eventCategorySelect';
+      for (const name of eventCategories) {
+        const option = el('option', '', name); option.value = name; categorySelect.append(option);
+      }
+      const suggested = inferEventCategory(na.value);
+      categorySelect.value = e ? effectiveEventCategory(e) : suggested;
+      let manuallySelected = categorySelect.value !== suggested;
+      categorySelect.onchange = () => { manuallySelected = true };
+      na.oninput = () => { if (!manuallySelected) categorySelect.value = inferEventCategory(na.value) };
+      sb.append(field('分類', categorySelect));
+    }
     const b = el("button", "btn", e ? "儲存修改" : "新增");
     b.onclick = () => {
+      if (categorized !== (S.eventCategoryProtocol === 1)) {
+        $('ss').textContent = '活動版本已更新，請重新開啟表單'; return;
+      }
       if (!da.value || !na.value.trim()) { $("ss").textContent = "請選日期並填活動名稱"; (na.value.trim() ? da : na).focus(); return }
       if (mp.value.trim() && (!/^https:\/\//i.test(mp.value.trim()) || (mp.validity && !mp.validity.valid))) {
         $("ss").textContent = "地圖連結請使用 https:// 開頭的完整網址"; mp.focus(); return;
       }
-      return send(e ? "editEvent" : "addEvent", {id:e?.id, before:e || undefined, ...(Number.isInteger(e?.rev) ? {rev:e.rev} : {}), date:da.value, time:tm.value, name:na.value, place:pl.value, map:mp.value.trim().replace(/^https:/i, 'https:'), desc:de.value}, e ? "活動已更新" : "活動已新增");
+      const action = categorized ? (e ? 'editCategorizedEvent' : 'addCategorizedEvent') : (e ? 'editEvent' : 'addEvent');
+      return send(action, {id:e?.id, before:e || undefined, ...(Number.isInteger(e?.rev) ? {rev:e.rev} : {}), date:da.value, time:tm.value, name:na.value, place:pl.value, map:mp.value.trim().replace(/^https:/i, 'https:'), desc:de.value, ...(categorized ? {category:categorySelect.value} : {})}, e ? "活動已更新" : "活動已新增");
     };
-    sb.append(field("名稱", na), field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
+    sb.append(field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
   } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
     const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰（回覆一樣收得到）"));
     const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } const tk = an.checked ? (v.tk ||= newWishToken()) : ""; if (an.checked && !tk) { toast("這支手機現在存不了資料，不具名的話之後會看不到回覆。請取消不具名，或換個瀏覽器再試"); return } return send("addWish", { text: tx.value, anon: an.checked, token: tk }, "收到你的願望了") };
@@ -2699,7 +2809,7 @@ function drawSheet() {
       let action = v.kind;
       if (v.guardedDelete) {
         Object.assign(payload, {rev:v.rev, before:v.before});
-        action = v.kind === 'delNote' ? 'confirmDelNote' : 'confirmDelEvent';
+        action = v.kind === 'delNote' ? 'confirmDelNote' : (v.categorizedDelete ? 'confirmDelCategorizedEvent' : 'confirmDelEvent');
       }
       return send(action,payload,un ? "已解除" : "已刪除");
     };
@@ -3871,7 +3981,10 @@ async function submitRoster(v, payload) {
       const selectedRows = selectedStoreRows(v.storeDraft);
       steps.push({kind:'store', action:'editStoreOps', selectedRows, payload:{month, ...storeVersion, groups:store}});
     }
-    for (const {date, name} of events) steps.push({kind:'events', action:'addEvent', payload:{importEvent:{date,name}, op:opId()}});
+    for (const {date, name} of events) {
+      const action = v.base?.eventCategoryProtocol === 1 ? 'addCategorizedEvent' : 'addEvent';
+      steps.push({kind:'events', action, payload:{importEvent:{date,name}, op:opId()}});
+    }
     v.batch = {month, owner:confirmedState.wishScope || me, steps};
     batchResult = v;
     return runImportParts(v);
@@ -4775,7 +4888,7 @@ function drawCommunity(sb, v, head) {
 }
 
 const FORM = { confirm: 1, addPoll: 1, addOrder: 1, orderEdit: 1, copyOrder: 1, addNote: 1, addEvent: 1, addWish: 1, members: 1, reply: 1, rosterImport: 1, rosterUndo: 1, rosterDelete: 1, rosterRestore: 1, holidayEdit: 1, dayReminders: 1 };   // 這幾個面板裡有輸入框，背景更新時不重畫
-const retryableWrites = new Set(["addNote", "addEvent", "addWish", "post", "take", "accept", "decline"]);
+const retryableWrites = new Set(["addNote", "addEvent", "addCategorizedEvent", "editCategorizedEvent", "confirmDelCategorizedEvent", "addWish", "post", "take", "accept", "decline"]);
 function opId() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, "0")).join("").slice(0, 24) }
 async function send(action, extra, done) {
   const current = view;
@@ -4785,9 +4898,9 @@ async function send(action, extra, done) {
     current.op = current.op || opId();
     extra = Object.assign({}, extra, { op: current.op });
   }
-  const creation = current && ['addNote', 'addEvent', 'addWish'].includes(action);
+  const retainAttempt = current && ['addNote','addEvent','addWish','addCategorizedEvent','editCategorizedEvent','confirmDelCategorizedEvent'].includes(action);
   let fields, submit;
-  if (creation) {
+  if (retainAttempt) {
     extra = current.attempt ||= extra;
     fields = $('sb').querySelectorAll('input,textarea,select');
     fields.forEach(field => { field.disabled = true });
@@ -4800,11 +4913,11 @@ async function send(action, extra, done) {
   let uncertain = false;
   const ok = await api(action, extra, null, (reason, unknown) => {
     uncertain = unknown;
-    if (view === current && Number.isInteger(extra.rev) && (action === 'editNote' || action === 'editEvent'))
+    if (view === current && (action === 'editCategorizedEvent' || (Number.isInteger(extra.rev) && (action === 'editNote' || action === 'editEvent'))))
       $('ss').textContent = draftMessage(reason);
   });
   if (current) current.sending = false;
-  if (creation && !ok && view === current) {
+  if (retainAttempt && !ok && view === current) {
     if (uncertain) $('ss').textContent = '送出結果還沒確認，請用原稿再確認一次。';
     else {
       current.attempt = null; current.op = '';
@@ -4839,12 +4952,16 @@ function close() {
     ['poll','order','orderEdit'].includes(view.t) ? (view.t === 'orderEdit' ? 'order' : view.t) + '/' + view.id :
     ['addPoll','addOrder'].includes(view.t) ? view.t : null);
   const returnToShare = view?.t === 'shareDays' && view.base === selDay && tab === 'roster';
-  const fromCard = view?.boardOrigin && S && tab === 'board' && (S.events || []).find(e => e.id === view.id);
-  if (fromCard && sharedEventEnded(fromCard)) boardHistoryOpen = true;
+  const cardId = view?.boardOrigin && S && tab === 'board' && view.id;
+  const fromCard = cardId && (S.events || []).find(e => e.id === cardId);
+  const filter = cardId && $('eventFilters').querySelector('[aria-pressed="true"]')?.dataset.eventFilter;
+  if (fromCard && sharedEventEnded(fromCard) && (!filter || filter === '全部' || filter === effectiveEventCategory(fromCard)))
+    boardHistoryOpen = true;
   view = null; syncInteraction(); sheet.style.transform = ""; sheet.classList.remove("on"); scrim.classList.remove("on"); render();
-  if (fromCard) {
-    const source = Array.from($('events').querySelectorAll('button')).find(b => b.getAttribute('data-event-id') === fromCard.id);
-    source?.scrollIntoView({block:'center'}); source?.focus({preventScroll:true});
+  if (cardId) {
+    const source = Array.from($('events').querySelectorAll('button')).find(b => b.getAttribute('data-event-id') === cardId);
+    const target = source || $('eventFilters').querySelector('[aria-pressed="true"]');
+    target?.scrollIntoView({block:source ? 'center' : 'nearest'}); target?.focus({preventScroll:true});
   }
   if (communityOrigin) focusCommunityCard(communityOrigin);
   if (returnToShare) $('dayd').querySelectorAll('.day-share')[0]?.focus({preventScroll:true});
