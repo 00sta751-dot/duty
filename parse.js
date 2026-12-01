@@ -418,7 +418,7 @@ const RosterImport = (() => {
   const store = '農十六美家店';
   const compact = value => value.replace(/\s+/g, '');
   const rulePattern = /^(\d{1,2})\s*[.．、)）]\s*(\S[\s\S]*)$/u;
-  const namePattern = /^[\p{Script=Han}·]{1,5}$/u;
+  const namePattern = /^[\p{L}\p{M}·.'’ -]{1,60}$/u;
   const notePattern = /^(?:[\dA-Za-z]+[-－])?[\d]+[F樓](?:[之-]\d+)?$/i;
   const labels = {
     events: /^(?:每日)?(?:特別行程|特別活動|行程)[:：]?$/,
@@ -749,10 +749,8 @@ const RosterImport = (() => {
           const occupants = [];
           for (const name of value.split(/[、，,／/]+/u).map(t => t.trim()).filter(Boolean)) {
             if (!namePattern.test(name)) {
-              area.notes.push({text: name, source: c.ref});
               area.confidence = 'review';
-              flag(result, 'cleaning', 'assignees', c.ref, '這格含非姓名文字，請確認分工或附註。');
-              continue;
+              flag(result, 'cleaning', 'assignees', c.ref, '請核對這格的負責人與附註。');
             }
             const person = {name, note: null, source: c.ref, confidence: 'high'};
             area.assignees.push(person);
@@ -1019,6 +1017,9 @@ const RosterImport = (() => {
       const signature = rows => rows.map(rule => rule.number + '.' + compact(rule.text));
       return JSON.stringify(signature(left)) === JSON.stringify(signature(right));
     }
+    if (key === 'cleaning' && Array.isArray(left) && Array.isArray(right)) {
+      return left.length === right.length && left.every((area, i) => storeSame(key, area, right[i]));
+    }
     if (key === 'cleaning') {
       const normalized = area => area && {...area, assignees: (area.assignees || []).map(p => ({...p, note:p.note || null}))};
       left = normalized(left); right = normalized(right);
@@ -1030,24 +1031,22 @@ const RosterImport = (() => {
   }
 
   function storeDraft(extra, state, month) {
-    const current = {...state.storeOps?.[month]}, known = new Set(state.rosterNames || []);
+    const current = {...state.storeOps?.[month]};
     // 可提醒狀態只用於畫面；匯入只比對、送出原區域欄位。
     if (current.cleaning) current.cleaning = current.cleaning.map(({canRemind, ...area}) => area);
     const rows = [], provided = new Set();
-    const draft = {rows, provided, current, rev: state.storeMonthRevisions?.[month] ?? current.rev ?? 0, month};
+    const draft = {rows, provided, current, baseStamp:current.baseStamp, rev: state.storeMonthRevisions?.[month] ?? current.rev ?? 0, month};
     if (!extra || extra.month !== month) return draft;
     for (const key of storeGroups) {
       const sec = extra[key];
       if (sec.status === 'missing') continue;
       provided.add(key);
       if (!sec.items.length) continue;
-      function add(value, raw, source, issues, prior, refs, names = []) {
-        const unresolved = [...new Set(names.filter(n => n && !known.has(n)))];
+      function add(value, raw, source, issues, prior, refs) {
         const same = prior !== undefined && storeSame(key, value, prior);
-        if (unresolved.length && !same) issues.push('這些稱呼對不到名單：' + unresolved.join('、'));
         if (prior !== undefined && !same) issues.push('與目前資料不同，請核對後採用。');
         rows.push({key, raw, source, issues: same ? [] : issues, refs, prior, original: value, value,
-          names: unresolved, decision: same ? 'same' : issues.length ? 'review' : 'use'});
+          decision: same ? 'same' : issues.length ? 'review' : 'use'});
       }
       function issuesFor(item) {
         const refs = [item.source, ...(item.assignees || []).flatMap(p => [p.source, p.noteSource]),
@@ -1069,12 +1068,12 @@ const RosterImport = (() => {
       const areaIds = new Set(key === 'cleaning' ? existing.map(area => area.id) : []);
       for (const item of sec.items) {
         const {date, name, source} = item;
-        let prior, value, refs = [], names = [], raw = item.raw || name;
+        let prior, value, refs = [], raw = item.raw || name;
         const issues = issuesFor(item);
         if (key === 'events') {
-          value = {date, name, color: item.color, starred: item.starred};
-          const event = (state.events || []).find(e => e.date === date && e.name === name && e.rosterMonth === month);
-          if (event) prior = {date, name, color: event.color || 'default', starred: !!event.starred};
+          value = {date, name};
+          if ((state.events || []).some(e => e.date === date && e.name === name)) prior = value;
+          if (Array.from(name).length > 40) issues.push('活動名稱最多 40 個字，請核對名稱後再匯入。');
         } else if (key === 'cleaning') {
           const matches = existing.filter(a => a.name === name);
           const repeated = sec.items.filter(a => a.name === name).length > 1;
@@ -1087,21 +1086,20 @@ const RosterImport = (() => {
           let id = prior?.id || base;
           if (!prior) {
             for (let i = 2; areaIds.has(id); i++) id = base + '-' + i;
-            if (id !== base) issues.push('原欄位已屬於另一區。採用會新增區域，原區與其提醒都保留；改名請用公布欄的清潔編輯。');
+            if (id !== base) issues.push('原欄位已屬於另一區。採用會新增區域，請核對區域名稱。');
           }
           areaIds.add(id);
           value = {id, name, content: item.content,
-            assignees: item.assignees.map(p => ({name: p.name, note: p.note || null}))};
-          names = value.assignees.map(p => p.name);
+            assignees: item.assignees.map(p => ({name: p.name, note: p.note || ''}))};
           raw += '\n' + item.assignees.map(p => p.name + (p.note ? '｜' + p.note : '')).concat(item.notes.map(n => n.text)).join('\n');
         } else {
-          value = {date, name}; names = [name];
+          value = {date, name};
           let index = existing.findIndex(p => p.date === date && p.name === name);
           if (index < 0 && key === 'rotations' && existing.filter(p => p.date === date).length === 1 &&
             sec.items.filter(p => p.date === date).length === 1) index = existing.findIndex(p => p.date === date);
           if (index >= 0) { prior = existing[index]; refs = [index]; }
         }
-        add(value, raw, source, issues, prior, refs, names);
+        add(value, raw, source, issues, prior, refs);
       }
     }
     return draft;
@@ -1123,7 +1121,7 @@ const RosterImport = (() => {
         groups[key] = values;
       }
     }
-    return Object.keys(groups).length ? {rev: draft.rev, groups} : null;
+    return Object.keys(groups).length ? {rev:draft.rev, ...(draft.baseStamp ? {baseStamp:draft.baseStamp} : {}), groups} : null;
   }
 
   // Editors use the paper's own numbered lines and weekday/time notation.
@@ -1151,6 +1149,6 @@ const RosterImport = (() => {
     return storeNotices(result.notices, prior);
   }
 
-  return {readWorkbook, pasteRows, detectMonth, parse, preview, storeGroups, storeDraft, storePatch, editStoreText};
+  return {readWorkbook, pasteRows, detectMonth, parse, preview, storeGroups, storeDraft, storePatch, storeSame, editStoreText};
 })();
 if (typeof module !== 'undefined') module.exports = RosterImport;
