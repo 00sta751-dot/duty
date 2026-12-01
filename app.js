@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 71;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 72;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -2560,9 +2560,9 @@ function render() {
   mine0.forEach(w => { const d = el("div", "note"); d.append(el("small", null, w.at + (w.anon ? "・不具名" : "")), el("p", null, w.text));
     if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "澤君回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } else d.append(el("small", "pending", "還沒回覆")); mw.append(d) });
   $("wishSec").hidden = !S.wishes; $("wishList").replaceChildren();
-  if (S.wishes) { const ws = S.wishes.slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = "大家的願望（" + ws.length + "）";
-    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by), act(w.reply ? "改回覆" : "回覆", () => open({ t: "reply", w })), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true));
-      d.append(h, el("small", null, w.at), el("p", null, w.text)); if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, "你的回覆" + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } wl.append(d) });
+  if (S.wishes) { const ws = S.wishes.slice().reverse(), wl = $("wishList"); wl.replaceChildren(); $("wishH").textContent = (S.wishReadOnly ? "12/2 起的願望（" : "大家的願望（") + ws.length + "）";
+    ws.forEach(w => { const d = el("div", "note"), h = el("div", "nh"); h.append(el("b", null, w.by)); if (!S.wishReadOnly) h.append(act(w.reply ? "改回覆" : "回覆", () => open({ t: "reply", w })), act("刪除", () => open({ t: "del", kind: "delWish", id: w.id, name: w.text.slice(0, 16) }), true));
+      d.append(h, el("small", null, w.at), el("p", null, w.text)); if (w.reply) { const r = el("div", "reply"); r.append(el("small", null, (S.wishReadOnly ? "澤君的回覆" : "你的回覆") + (w.rat ? "・" + w.rat : "")), el("p", null, w.reply)); d.append(r) } wl.append(d) });
     if (!ws.length) wl.append(el("div", "empty", "還沒有人許願")) }
 
   // 管理
@@ -2777,8 +2777,8 @@ function drawSheet() {
       return send(action, {id:e?.id, before:e || undefined, ...(Number.isInteger(e?.rev) ? {rev:e.rev} : {}), date:da.value, time:tm.value, name:na.value, place:pl.value, map:mp.value.trim().replace(/^https:/i, 'https:'), desc:de.value, ...(categorized ? {category:categorySelect.value} : {})}, e ? "活動已更新" : "活動已新增");
     };
     sb.append(field("日期", da), field("時間", tm), field("地點", pl), field("Google 地圖連結", mp), field("活動內容", de), b);
-  } else if (v.t === "addWish") { head("我要許願", "只有澤君看得到");
-    const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，連澤君也不會知道是誰（回覆一樣收得到）"));
+  } else if (v.t === "addWish") { head("我要許願", "只有澤君和店長看得到");
+    const tx = input("area", "例：每月一次下午茶、員工旅遊、店裡想要一台咖啡機", 500), an = input("checkbox"), al = el("label", "check"); tx.rows = 5; al.append(an, el("span", null, "不具名，澤君和店長都不會知道是誰（回覆一樣收得到）"));
     const b = el("button", "btn", "送出"); b.onclick = () => { if (!tx.value.trim()) { $("ss").textContent = "請先寫下你想要的福利"; return } const tk = an.checked ? (v.tk ||= newWishToken()) : ""; if (an.checked && !tk) { toast("這支手機現在存不了資料，不具名的話之後會看不到回覆。請取消不具名，或換個瀏覽器再試"); return } return send("addWish", { text: tx.value, anon: an.checked, token: tk }, "收到你的願望了") };
     sb.append(field("我的願望", tx), al, b);
   } else if (v.t === "reply") { head("回覆願望", "只有許願的那個人看得到你的回覆" + (v.w.by === "不具名" ? "。他不具名，你還是不會知道是誰" : "（" + v.w.by + "）"));
@@ -5633,7 +5633,7 @@ function tourSteps(state) {
   if (hasStoreOps(state) && state.storeOps[ym]?.cleaning?.length) add('storeOps', 'board', '查看本月分工', '展開清潔區域，查看班表登記的人員與工作內容。', '#store-cleaning summary');
   if (Array.isArray(state.openShifts)) add('claimShift', 'roster', '空班可以認領', '從清單點進日期，按「我來值」再確認。已經值同一天另一班的同事會看到原因。', '#openShiftList .open-shift-link');
   add('community', 'community', '投票區', '沒投的票、還沒點的餐，都在「待你回覆」。點進去就能選。', '#communityList .community-heading-list');
-  add('wish', 'wish', '想跟澤君說什麼', '點「我要許願」寫下來，只有澤君看得到。回覆也在這一頁。', '#wishBtn');
+  add('wish', 'wish', '想跟澤君說什麼', '點「我要許願」寫下來，只有澤君和店長看得到。回覆也在這一頁。', '#wishBtn');
 
   if (state.editor) {
     add('edit', 'roster', '修改早班或晚班', '點日期，按「修改早晚班」選人。要接著改別天，直接點月曆日期，改好按「完成修改」。', '#dayEdit', true);
