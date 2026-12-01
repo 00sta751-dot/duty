@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 63;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 64;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -319,7 +319,11 @@ function loginRedirectUri(target = pendingShare) {
   return current.split('?')[0] + '?' + params.toString();
 }
 async function creds() {
-  if (DEV) return { idToken: "dev:" + (new URLSearchParams(location.search).get("u") || "U1") };
+  if (DEV) {
+    const subject = new URLSearchParams(location.search).get("u") || "U1";
+    const saved = sess.get();
+    return saved?.subject === subject ? saved : {idToken:"dev:" + subject, subject};
+  }
   let saved = sess.get();
   // 等 SDK 時其他分頁也可能換了帳號，完成後重新讀出整份通行證。
   if (saved && (typeof liff === 'undefined' || typeof liff.getDecodedIDToken === 'function')) {
@@ -333,7 +337,12 @@ async function creds() {
   }
   if (saved) return saved;
   await liffReady;
-  if (!liff.isLoggedIn()) { liff.login({ redirectUri: loginRedirectUri() }); return new Promise(() => { }) }
+  if (!liff.isLoggedIn()) {
+    liff.login({ redirectUri: loginRedirectUri() });
+    // 正常導向會離開本頁。若系統攔下跳轉，保留讓同事再次登入的入口。
+    await new Promise(resolve => setTimeout(resolve, 15000));
+    if (!liff.isLoggedIn()) throw Error('登入畫面未開啟');
+  }
   return { idToken: liff.getIDToken(), subject: liff.getDecodedIDToken?.()?.sub };
 }
 function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUri: loginRedirectUri() }) }
@@ -357,7 +366,25 @@ function api(action, extra, edit, onFailure, onSuccess) {
   requestTail = result.catch(() => {});
   return result;
 }
-async function request(action, extra, edit, onFailure, onSuccess) {
+function memberFormTarget(person) {
+  return S.memberIdentityChecked ? {checkedMember:{sub:person.sub, stamp:person.bindingStamp}} : {sub:person.sub};
+}
+function readerMessage(message, fallback) {
+  if (typeof message === 'string' && message.includes('每月店務表的 JSON 內容損壞')) return '這個月的店務資料讀不到，請找排班人員核對後再匯入。';
+  return typeof message === 'string' && /[\u3400-\u9fff]/.test(message) &&
+    !/\b(?:Exception|Error|TypeError|SyntaxError|JSON|stack trace|HTTP\s*\d{3})\b/i.test(message) ? message : fallback;
+}
+function validReply(j) {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return false;
+  if (j.error || j.readOnly || j.confirmed === false) return true;
+  if (j.need === 'claim') return Array.isArray(j.names);
+  if (j.need === 'wait') return typeof j.name === 'string';
+  return !j.need && typeof j.me === 'string' && j.me.length > 0 && Number.isFinite(j.now) &&
+    j.roster && typeof j.roster === 'object' && !Array.isArray(j.roster) &&
+    ['reqs','covers','notes','events'].every(key => Array.isArray(j[key]));
+}
+async function request(action, extra, edit, onFailure, onSuccess, afterLogin = false) {
+  const originalExtra = extra;
   if (verificationPending && action !== 'state') {
     if (edit) { pendingQuick.delete(edit); projectQuick() }
     if (onFailure) onFailure('班表待核對，請先重新讀取。', false);
@@ -385,16 +412,35 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       if (onFailure) onFailure(reason, false);
       toast(reason); return false;
     }
-    const scope = confirmedState?.wishScope;
+    const scope = afterLogin && c.session ? c.subject || confirmedState?.wishScope : confirmedState?.wishScope;
     const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    tmo = ctl ? setTimeout(() => ctl.abort(), 45000) : 0;
     const shared = sharedRequestTarget();
-    extra = {...extra, storeOpsProtocol:1};
+    extra = {...extra, storeOpsProtocol:1, orderIdentityProtocol:1, shiftIdentityProtocol:1, boardDeleteProtocol:1, memberIdentityProtocol:1};
+    if (afterLogin && c.session && c.subject) extra.wishScope = c.subject;
+    if (edit?.checkedOrder && (action === 'submitOrder' || action === 'proxyOrder')) {
+      extra.checkedOrder = {quantities:extra.quantities};
+      delete extra.quantities;
+    }
     const auth = c.session ? { session: c.session } : { idToken: c.idToken };
-    const res = await fetch(CFG.api, { signal: ctl ? ctl.signal : undefined, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, wishScope: scope, tokens: wishTokens(scope) }, auth, extra || {}, shared ? { shared } : {})) });
-    const j = await res.json();
+    const timeout = new Promise((_, reject) => {
+      tmo = setTimeout(() => {
+        reject(Object.assign(Error(), {name:'AbortError'}));
+        ctl?.abort();
+      }, 45000);
+    });
+    const response = fetch(CFG.api, { signal: ctl?.signal, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, wishScope: scope, tokens: wishTokens(scope) }, auth, extra, shared ? { shared } : {})) })
+      .then(async res => {
+        const reply = await res.json();
+        if (!validReply(reply) || (res.ok === false && !reply.error)) throw Error();
+        return reply;
+      });
+    const j = await Promise.race([response, timeout]);
+    if (j.error && j.error !== 'LOGIN') j.error = readerMessage(j.error, '系統忙線，請再試一次');
+    const readableDetail = typeof j.detail === 'string' && !/^\s*[\[{]/.test(j.detail) ? readerMessage(j.detail, '') : '';
     if (j.session) sess.set(j.session, j.wishScope || c.subject || '');
     else if (j.wishScope && c.session && !c.subject && sess.get()?.session === c.session) sess.set(c.session, j.wishScope);
+    if (j.retryAfterLogin === true && j.session && !read && !afterLogin)
+      return await request(action, originalExtra, edit, onFailure, onSuccess, true);
     if (j.error === "LOGIN") {
       if (c.session) {
         if (sess.get()?.session === c.session) sess.set("");
@@ -408,14 +454,14 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       const tried = ss.get("dutyRelogin");
       if (DEV) { gate("登入失敗", "測試身分無效"); return false }
       await liffReady;
-      if (tried || liff.isInClient()) { ss.remove("dutyRelogin"); gate("需要重新登入", "請把這個畫面關掉，再點一次連結就可以了。" + (j.detail ? "（" + j.detail + "）" : "")); return false }
+      if (tried || liff.isInClient()) { ss.remove("dutyRelogin"); gate("需要重新登入", "請把這個畫面關掉，再點一次連結就可以了。" + (readableDetail ? "（" + readableDetail + "）" : "")); return false }
       ss.set("dutyRelogin", "1"); relogin(); return false }
     ss.remove("dutyRelogin");
     if (j.need && action !== "state" && action !== "claim") { apply(j); return false }          // 身分被解除或還沒核准：這次動作沒有成功，不能當成功
     if (j.readOnly || j.confirmed === false) {
       verificationPending = true;
       if (edit) { pendingQuick.delete(edit); projectQuick() }
-      const message = [j.error, j.detail].filter(Boolean).join(' ') || '班表還在核對，請稍後重新讀取。';
+      const message = [j.error, readableDetail].filter(Boolean).join(' ') || '班表還在核對，請稍後重新讀取。';
       if (onFailure) onFailure(message, ['confirmUndoImportRoster','confirmRestoreMonthRoster'].includes(action));
       retryGate('班表待核對', message);
       return false;
@@ -425,7 +471,7 @@ async function request(action, extra, edit, onFailure, onSuccess) {
       if (["take", "unpost"].includes(action) && j.error.startsWith("找不到這筆")) j.error = "找不到這筆代班申請";
       if (onFailure) onFailure(j.error, j.error === '系統忙線，請再試一次', j.detail);
       if (edit) return await reconcileQuick(edit, j.error, false);
-      if (!S && action === "state") { retryGate("打不開", j.error + (j.detail ? "（" + j.detail + "）" : "")); return false }
+      if (!S && action === "state") { retryGate("打不開", j.error + (readableDetail ? "（" + readableDetail + "）" : "")); return false }
       toast(j.error);
       if (action !== 'state') {
         const dialog = view;
@@ -448,6 +494,12 @@ async function request(action, extra, edit, onFailure, onSuccess) {
     if (onSuccess) onSuccess(createdId, j);
     return true;
   } catch (e) {
+    if (e?.message === '登入畫面未開啟') {
+      if (edit) { pendingQuick.delete(edit); projectQuick() }
+      if (onFailure) onFailure(e.message, false);
+      retryGate('需要重新登入', '請點重新登入，再繼續剛才的操作。', '重新登入');
+      return false;
+    }
     const timedOut = e && e.name === "AbortError";
     if (onFailure) onFailure(timedOut ? '等太久沒有回應' : '連線失敗', true);
     if (edit) return await reconcileQuick(edit, timedOut ? "等太久沒有回應" : "連線失敗", true);
@@ -1493,6 +1545,7 @@ function shiftEditor(ds, v) {
   for (const shift of ['am', 'pm']) {
     const k = dkey(ds, shift), current = R[k] || '', otherPerson = shiftOwner(other(k));
     const revision = (S.rosterRev || {})[k] || 0;
+    const confirmation = S.shiftConfirmations?.[k];
     const names = shiftCandidates(k).slice();
     if (current && !names.includes(current)) names.unshift(current);
     const select = el('select', 'community-select');
@@ -1503,8 +1556,8 @@ function shiftEditor(ds, v) {
       release.value = '';
       select.append(release);
     }
-    if (!current) {
-      const placeholder = el('option', '', '尚未排班，選擇同事');
+    if (!current || confirmation) {
+      const placeholder = el('option', '', confirmation ? '請先向當事人核對這一班由誰負責。' : '尚未排班，選擇同事');
       placeholder.value = ''; placeholder.disabled = true;
       select.append(placeholder);
     }
@@ -1513,7 +1566,7 @@ function shiftEditor(ds, v) {
       const option = el('option', '', name + (busy ? '（同天有班）' : ''));
       option.value = name; option.disabled = busy; select.append(option);
     }
-    select.value = current;
+    select.value = confirmation ? '' : current;
     select.disabled = !!v.saving;
     select.onchange = async () => {
       if (release && select.selectedOptions[0] === release) {
@@ -1523,11 +1576,14 @@ function shiftEditor(ds, v) {
         return;
       }
       const name = select.value;
-      if (!select.isConnected || !S?.editor || !name || name === current || v.saving) return;
+      if (!select.isConnected || !S?.editor || !name || (name === current && !confirmation) || v.saving) return;
       v.saving = true;
       fields.querySelectorAll('select').forEach(control => { control.disabled = true });
       try {
-        if (await api('setShift', {k, name, before:current, rev:revision})) toast(sName(shift) + '已改成 ' + name);
+        const samePerson = name === current && confirmation;
+        const change = {k, name, before:current, rev:revision};
+        if (samePerson) change.confirmIdentity = confirmation;
+        if (await api('setShift', change)) toast(samePerson ? '已核對 ' + rosterDate(k) + ' 的班主' : sName(shift) + '已改成 ' + name);
       } finally {
         v.saving = false;
         if (calendarEditor === v || view === v) render();
@@ -1623,7 +1679,13 @@ if (window.matchMedia) {
   twoColumns.addEventListener?.('change', positionDayDetails);
 }
 
-const shortName = name => Array.from(name || "—").slice(-2).join("");
+const nameSegments = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh-Hant', {granularity:'grapheme'}) : null;
+function shortName(name) {
+  const text = name || '—';
+  const characters = nameSegments ? Array.from(nameSegments.segment(text), part => part.segment) :
+    text.match(/\p{Regional_Indicator}{2}|[^\u200d](?:\p{Mark}|\p{Emoji_Modifier})*(?:\u200d[^\u200d](?:\p{Mark}|\p{Emoji_Modifier})*)*/gu);
+  return (characters || []).slice(-2).join('');
+}
 function festivalName(h, detail = false) {
   if (!usesFestivalDrawing(h)) return h.name;
   if (h.name === '行憲紀念日') return detail ? '聖誕節（行憲紀念日）' : '聖誕節';
@@ -2239,7 +2301,7 @@ function render() {
     $(id + "Sec").hidden = !pending.length;
     for (const p of pending) {
       list.append(row("link", [main(p.name, "LINE 暱稱：" + (p.nick || "沒有")), chev()],
-        () => open({ t: "fixname", sub: p.sub })));
+        () => open({ t: "fixname", sub: p.sub, memberCheck:memberFormTarget(p) })));
     }
   }
 
@@ -2483,7 +2545,7 @@ function drawSheet() {
     choices.append(row('', [main('編輯' + noun), chev()], () => open({t:note ? 'addNote' : 'addEvent', id:v.id})),
       row('', [main(note ? '刪除這則公告' : '刪除這個活動'), chev()], () => open({
         t:'del', kind:note ? 'delNote' : 'delEvent', id:record.id, name:title,
-        guardedDelete:S.rosterReversalPreview === true,
+        guardedDelete:S.boardDeleteChecked === true || S.rosterReversalPreview === true,
         rev:Number.isSafeInteger(record.rev) ? record.rev : 0, before:{...record}
       })));
     sb.append(choices);
@@ -2537,7 +2599,7 @@ function drawSheet() {
     names.forEach(n => { const m = ms.find(x => x.name === n && x.status !== "已退回"), st = staff.find(x => x.name === n), boss = m && m.status === "管理員";
       g.append(row("", [main(n + (boss ? "・管理員" : st ? "・" + ROLE[st.role] : ""), m ? "LINE 暱稱：" + (m.nick || "沒有") + (m.status === "待核准" ? "・待核准" : "") : "還沒登入"),
         boss ? null : act("權限", () => openMemberRole(n)),
-        m && !boss ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
+        m && !boss ? act("解除", () => open({ t: "del", kind: "unbind", sub: m.sub, memberCheck:memberFormTarget(m), name: n + " 的綁定", word: "解除後他要重新選名字、再由你核准" }), true) : null])) });
     sb.append(g);
     const ni = input("text", "名字，例如店長、秘書的名字"), ab = el("button", "btn gray", "新增這個人"); ab.onclick = () => { const nm = ni.value.trim(); if (!nm) { $("ss").textContent = "請先填名字"; return } if (Array.from(nm).length > 20) { $("ss").textContent = "名字最多 20 個字"; return } openMemberRole(nm) };
     sb.append(field("加入不在班表上的人（店長、秘書、美編、助理）", ni), ab);
@@ -2546,15 +2608,15 @@ function drawSheet() {
     if (!p) { head("這筆申請已處理"); return }
     head("核對申請", p.name + "・LINE 暱稱：" + (p.nick || "沒有"));
     const actions = el("div", "btns");
-    actions.append(communityButton("核准", () => send("approve", { sub:p.sub }, "已核准 " + p.name)),
-      communityButton("退回", () => send("reject", { sub:p.sub }, "已退回申請"), "gray"));
+    actions.append(communityButton("核准", () => send("approve", v.memberCheck || {sub:p.sub}, "已核准 " + p.name)),
+      communityButton("退回", () => send("reject", v.memberCheck || {sub:p.sub}, "已退回申請"), "gray"));
     sb.append(actions);
     const taken = new Set((S.members || []).filter(x => x.sub !== p.sub && x.status !== "已退回").map(x => x.name));
     const choices = (S.names || []).filter(n => n !== p.name && !taken.has(n));
     if (choices.length) {
       sb.append(rosterSelect("改名並核准", "approveNameChange",
         [["", "選擇正確的姓名"], ...choices.map(name => [name, name])], "", name => {
-          if (name) send("approve", { sub:p.sub, name }, "已改成 " + name + " 並核准");
+          if (name) send("approve", {...(v.memberCheck || {sub:p.sub}), name}, "已改成 " + name + " 並核准");
         }));
     }
   } else if (v.t === "role") { head(v.name + " 的權限", v.fresh ? "選一種，他之後點連結就選得到自己的名字" : "已在成員名單。點其他權限會直接改好。");
@@ -2596,7 +2658,7 @@ function drawSheet() {
   } else if (v.t === "del") { const un = v.kind === "unbind"; head(un ? "確定解除？" : "確定刪除？", "「" + v.name + "」" + (v.word || "刪掉後就看不到了"));
     const b = el("button", "btn red", un ? "解除綁定" : "刪除");
     b.onclick = () => {
-      const payload = un ? {sub:v.sub} : {id:v.id};
+      const payload = un ? (v.memberCheck || {sub:v.sub}) : {id:v.id};
       let action = v.kind;
       if (v.guardedDelete) {
         Object.assign(payload, {rev:v.rev, before:v.before});
@@ -3206,7 +3268,7 @@ async function readRosterSource(v, file, sheetName) {
           v.storeExtra = extra;
         } catch (error) {
           if (view !== v || v.reading !== attempt) return;
-          v.storeError = '讀不到 Excel 的店務區，勾選的班次仍可送出。店務及活動請重新選檔核對後補匯。' + (error.message || '');
+          v.storeError = '讀不到 Excel 的店務區，勾選的班次仍可送出。店務及活動請重新選檔核對後補匯。' + readerMessage(error.message, '');
         }
       }
     }
@@ -3220,7 +3282,7 @@ async function readRosterSource(v, file, sheetName) {
   } catch (err) {
     if (view !== v || v.reading !== attempt) return;
     v.rows = null;
-    v.error = err.message || '讀不到這份班表，請改用貼上。';
+    v.error = readerMessage(err.message, '讀不到這份班表，請改用貼上。');
   }
   v.reading = null;
   if (view === v) { drawSheet(); $('sb').scrollTop = 0 }
@@ -4348,13 +4410,13 @@ async function communitySubmit(action, extra, success, button, destination, onFa
   return result;
 }
 /* 先改畫面、背景再送：按下去馬上有反應，不用等後端。失敗就提示並把畫面換回真正的資料 */
-function quick(action, extra, done) {
+function quick(action, extra, done, checkedOrder = false) {
   if (action === 'submitOrder' || action === 'proxyOrder') extra = Object.assign({}, extra, { note: mealText(extra.note) });
   const list = action === 'votePoll' ? 'polls' : 'orders', key = list + '/' + extra.id;
   const target = S && S[list] && S[list].find(x => x.id === extra.id);
   if (!target) { render(); toast('這筆已不存在'); return }
   if (action === 'proxyOrder' && !target.manage) { render(); toast('目前無法代點'); return }
-  const edit = { list, key, action, extra, done };
+  const edit = { list, key, action, extra, done, checkedOrder };
   if (view) view.draftEdited = false;
   quickIssues.delete(key); pendingQuick.add(edit); projectQuick(); render();
   return api(action, extra, edit).then(ok => { if (ok) toast(done); return ok });
@@ -4405,7 +4467,7 @@ function showQuickIssue(sb, issue, x) {
   const line = extra.quantities && x.lines.find(l => l.name === extra.name);
   const matches = extra.choices ? JSON.stringify(x.myChoices) === JSON.stringify(extra.choices)
     : line ? JSON.stringify(line.quantities) === JSON.stringify(extra.quantities) && line.note === extra.note : !extra.quantities.some(Boolean);
-  if (!matches) sb.append(textLink('再試一次', () => quick(action, extra, edit.done)));
+  if (!matches) sb.append(textLink('再試一次', () => quick(action, extra, edit.done, edit.checkedOrder)));
 }
 function pollApply(x, choices) {
   const old = x.voted ? (x.myChoices || []) : [];
@@ -4565,6 +4627,7 @@ function drawCommunity(sb, v, head) {
   if (v.t !== 'orderEdit') communityManagement(sb, v, x, poll);
   if (x.desc) sb.append(el('p', 'community-description', x.desc));
   if (poll) { drawPollDetail(sb, footer, v, x); return }
+  const checkedOrder = S.orderIdentityChecked === true;
   if (v.t === 'orderEdit') {
     const proxy = !!v.proxy;
     head(proxy ? '代點／改單' : '我的點餐', x.title + '・' + communityTime(x));
@@ -4587,8 +4650,9 @@ function drawCommunity(sb, v, head) {
       const note = communityInput('text', '點餐備註', 200, old ? old.note : ''); note.placeholder = '飯少、不要辣';
       const submit = communityButton('送出點餐', () => {
         view = { t: 'order', id: x.id };
-        quick(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: target, quantities: quantities.slice(), note: note.value.trim() },
-          quantities.some(Boolean) ? '已幫 ' + target + ' 點好' : '已取消 ' + target + ' 的點餐');
+        const stamp = proxy && x.proxyStamps?.[target];
+        quick(proxy ? 'proxyOrder' : 'submitOrder', { id: x.id, name: target, quantities: quantities.slice(), note: note.value.trim(), ...(stamp ? {proxyStamp:stamp} : {}) },
+          quantities.some(Boolean) ? '已幫 ' + target + ' 點好' : '已取消 ' + target + ' 的點餐', checkedOrder);
       }, 'obar-btn queue-submit');
       const summary = el('b'); summary.setAttribute('aria-live', 'polite');
       const update = () => {
@@ -4631,7 +4695,7 @@ function drawCommunity(sb, v, head) {
       if (view === v) drawSheet();
     };
     submit.onclick = () => quick('submitOrder', { id: x.id, name: me, quantities: q.slice(), note: note.value.trim() },
-      q.some(n => n > 0) ? '點好了' : '已取消點餐');
+      q.some(n => n > 0) ? '點好了' : '已取消點餐', checkedOrder);
     editor.append(menu, field('備註（選填）', note));
     footer.append(sum, submit); update(); layout.append(editor);
   } else {
@@ -5783,5 +5847,5 @@ document.addEventListener('keydown', event => {
     };
     document.addEventListener("visibilitychange", () => refreshVisible(true));
     setInterval(refreshVisible, 60000);
-  } catch (e) { gate("打不開", "請關掉重新點一次連結。" + (e && e.message ? "（" + e.message + "）" : "")) }
+  } catch (e) { retryGate("打不開", "請重新讀取班表。") }
 })();

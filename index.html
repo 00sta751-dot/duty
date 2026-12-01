@@ -68,7 +68,7 @@ button.row:active{background:var(--fill)}
 .date small{font-size:12px;color:var(--label2)}
 .num{font-size:15px;color:var(--label2);flex:none}
 .status{flex:none;font-size:14px;color:var(--label2)}
-.status.wait{color:var(--orange)} .status.ok{color:var(--green)} .status.no{color:var(--red)}
+.status.wait{color:var(--orange)} .status.ok{color:#207e37} .status.no{color:var(--red)}
 .status.expired{max-width:8em;text-align:right;white-space:normal}
 .act{flex:none;height:32px;padding:0 14px;border-radius:16px;background:var(--accent-soft);color:var(--accent);font-size:15px;font-weight:600;transition:transform .1s ease-out,opacity .1s}
 .act.red{background:rgba(255,59,48,.12);color:var(--red)}
@@ -210,7 +210,6 @@ button.grow:active,.gc:active{background:var(--fill)}
 /* 320–359 寬的小手機：一格只有 40 多 px，名字和圖示要收小、不留邊，才不會擠到隔壁格 */
 @media (max-width:359px){ .nm{font-size:12px;gap:1px;padding:0 2px;letter-spacing:-.02em} .nm .ic{width:9px;height:9px} .dc{padding-left:0;padding-right:0} }
 .key{display:none;margin:-2px 4px 0;font-size:13px;color:var(--label2)}
-@media (min-width:960px){ .nm.wait{color:var(--orange)!important} }
 .fold{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 4px;text-align:left}
 .fold span{font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.012em;color:var(--label)}
 .fold small{flex:1;font-size:13px;color:var(--label2)}
@@ -1536,7 +1535,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=63"></script>
-<script src="parse.js?v=63"></script>
-<script src="app.js?v=63"></script>
+<script src="config.js?v=64"></script>
+<script src="parse.js?v=64"></script>
+<script src="app.js?v=64"></script>
 </body></html>
