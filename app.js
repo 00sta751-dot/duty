@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 73;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 74;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -4481,7 +4481,7 @@ function parseMenu(text) {
 }
 
 function composerList(poll, changed) {
-  const group = el('div', 'group composer-items'), rows = [], limit = poll ? 12 : 30, noun = poll ? '選項' : '品項';
+  const group = el('div', 'group composer-items'), rows = [], limit = poll ? 12 : 100, noun = poll ? '選項' : '品項';
   const values = () => rows.map(r => (poll ? r.node.value : menuItemName(r.node.value)).trim()).filter(Boolean);
   function sync() {
     if (rows.length < limit && rows[rows.length - 1].node.value.trim()) append('');
@@ -4524,7 +4524,7 @@ function composerList(poll, changed) {
       const before = rows.slice(0, index).map(r => r.node.value).filter(s => s.trim());
       const after = rows.slice(index + 1).map(r => r.node.value).filter(s => s.trim());
       const names = [...before, ...pasted, ...after];
-      if (names.length > limit) { toast('最多 30 道菜，請分段或減少品項'); return }
+      if (names.length > limit) { toast('最多 100 道菜，請分段或減少品項'); return }
       if (pasted.some(s => s.length > 80)) { toast('每道菜名最多 80 個字'); return }
       replace(names); rows[before.length + pasted.length - 1].node.focus();
     };
