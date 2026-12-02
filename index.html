@@ -5,6 +5,7 @@
 <meta name="theme-color" content="#ffffff">
 <meta name="color-scheme" content="light">
 <title>農十六美家｜值班表</title>
+<link rel="preload" as="script" href="https://static.line-scdn.net/liff/edge/2/sdk.js">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='5' width='26' height='24' rx='6' fill='%23007aff'/%3E%3Cpath d='M8 12h16M11 3v6m10-6v6' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
 <meta name="description" content="看班表、換班、查公布欄，都在這裡。">
 <meta property="og:title" content="農十六美家｜值班表">
@@ -447,8 +448,9 @@ body.stale #app,body.stale #navigation{filter:grayscale(1);pointer-events:none}
 .olink.red{color:var(--red)}
 .community-status{flex:none;font-size:13px;color:var(--label2)}
 /* 發起表單：標題直接輸入、選項與菜單共用逐列編輯。 */
-.composer-scroll{display:flex;flex-direction:column;gap:16px;min-inline-size:0;border:0;margin:0}
-.composer-scroll>*{flex:none;min-width:0}
+.composer-scroll{min-inline-size:0;scroll-padding-block:24px}
+.composer-form{display:flex;flex-direction:column;flex:none;gap:inherit;min-inline-size:0;margin:0;border:0;padding:0}
+.composer-form>*{flex:none;min-width:0}
 .composer-scroll h4{margin:0;padding-inline:4px;font-size:15px;font-weight:600;color:var(--label2)}
 .composer-intro{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
 .composer-scroll input,.composer-scroll textarea{min-width:0;max-width:100%;border:0;background:transparent;color:var(--label);font:inherit;caret-color:var(--accent)}
@@ -797,8 +799,8 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
 }
 @media(min-width:960px){
   .sheet.detail-sheet{width:min(850px,calc(100vw - 64px))}
-  .sheet.detail-sheet:not(:has(.order-layout)){width:min(680px,calc(100vw - 64px))}
-  .detail-sheet .order-layout:has(.order-editor){display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);align-items:start;gap:28px}
+  .sheet.detail-sheet:not(:has(.order-summary)){width:min(680px,calc(100vw - 64px))}
+  .detail-sheet .order-layout:has(.order-editor+.order-summary){display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start;gap:28px}
   .detail-sheet .order-editor+.order-summary{padding:0 0 0 24px;border:0;border-left:1px solid var(--sep)}
   .detail-sheet .oitem{padding:8px 12px;min-height:68px}
   .detail-sheet .popt{min-height:76px}
@@ -982,6 +984,7 @@ button:enabled:active,.btn[href]:active{filter:brightness(.93)}
   .sheet:has(.composer-scroll){width:min(800px,calc(100vw - 64px));height:auto;max-height:min(78vh,800px);overflow:hidden}
   .dock-body>.composer-scroll{flex:0 1 auto;padding:8px 24px 24px}
   .composer-page[data-compose-step="1"]{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:32px;align-items:start}
+  .composer-page[data-compose-step="1"]:has(.composer-shop){grid-template-rows:max-content 1fr;row-gap:16px}
   .composer-fields,.composer-extra{grid-column:1}
   .composer-extra{grid-row:2}
   .composer-menu{grid-column:2;grid-row:1 / span 2}
@@ -1527,6 +1530,96 @@ body .days>.dc.sel{background:transparent}
 .composer-group-chips{display:flex;flex-wrap:wrap;gap:6px;padding-right:6px}
 .composer-group-chips span{padding:3px 10px;border-radius:10px;background:var(--group-fill);font-size:.875rem;color:var(--label);overflow-wrap:anywhere}
 .composer-group-quick button:disabled:not(.on){color:var(--label2)}
+/* r61 點餐：所有品項與做法都能在窄螢幕換行。 */
+.detail-sheet:has(.order-mine,.serving-options){--label2:#545d68;--detail-blue:#134f96;--detail-ink:#182c45}
+.detail-sheet :is(.omine-row,.oitem,.operson,.serving-options,.serving-group,.ochooser-head,.summary-tabs,.order-editor .field){min-width:0}
+.detail-sheet .order-mine{background:#f0f4f8;border:1px solid #d6e0e9}
+.detail-sheet .order-mine .omine{background:#fff}
+.detail-sheet .omine-row{align-items:center;flex-wrap:wrap;gap:2px 8px;padding:8px 10px}
+.detail-sheet .omine-row .main{flex:1 1 8rem}
+.detail-sheet .omine-row .main :is(b,span),.detail-sheet .oitem .main b{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
+.detail-sheet .portion-actions{display:flex;gap:4px;align-items:center;margin-inline-start:auto}
+.detail-sheet :is(.omine-edit,.omine-del){min-width:44px;min-height:44px;padding:6px 8px;border-radius:8px;background:#edf2f7;color:#184e85;font-size:.9375rem;font-weight:600}
+.detail-sheet .omine-del,.detail-sheet .order-mine-actions .red{color:#952e2b}
+.detail-sheet .order-mine-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 12px}
+.detail-sheet .order-mine-actions .detail-caption{width:100%}
+.detail-sheet .menu-affordance{flex:none;min-width:38px;padding:5px;text-align:center;border-radius:8px;background:#ecf2f8;color:#174a7d;font-weight:600}
+.detail-sheet .oitem:disabled{opacity:1;color:#525d68}
+.detail-sheet .serving-options{gap:20px;padding:2px 0 4px;background:transparent;border:0}
+.detail-sheet .serving-group{display:grid;gap:8px}
+.detail-sheet .serving-group .ochooser-head b{min-width:0;overflow-wrap:anywhere}
+.detail-sheet .ochooser-head span{flex:none}
+.detail-sheet .ochoices{grid-template-columns:repeat(auto-fill,minmax(min(7rem,100%),1fr))}
+.detail-sheet .ochoice{min-height:44px;color:#203044;border:1px solid #ccd5df;border-radius:10px;box-shadow:none;line-height:1.35}
+.detail-sheet .ochoice[aria-pressed=true]{color:#123e72;background:#e9f2ff;border:2px solid #285f9d;font-weight:700}
+.detail-sheet .serving-qty{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.detail-sheet .serving-footer{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center}
+.serving-footer .serving-hint{grid-column:1/-1;color:var(--label2);font-size:.9rem;line-height:1.4;overflow-wrap:anywhere}
+.serving-footer .olink{justify-self:start}
+.detail-sheet .order-editor .onote,.detail-sheet .portion-note{field-sizing:content;min-height:56px;height:auto;line-height:1.5;overflow-wrap:anywhere;resize:vertical}
+.detail-sheet .order-editor .onote{padding:10px 12px}
+.detail-sheet .summary-tabs{align-self:flex-start}
+.detail-sheet .summary-tabs button{min-width:62px;min-height:44px;padding:4px 12px}
+.detail-sheet .osum-item{padding:14px 0}
+.detail-sheet .osum-head b{font-size:1.0625rem;font-weight:700}
+.detail-sheet .operson{display:block}
+.detail-sheet .operson p{margin:4px 0}
+.detail-sheet .order-status{min-width:0;overflow-wrap:anywhere}
+.detail-sheet :is(.order-tools,.order-mine-actions,.serving-options) button,.detail-sheet .obar button,.detail-sheet .detail-management button{min-width:44px;min-height:44px}
+.detail-sheet:has(.order-mine,.serving-options) .obar .btn{line-height:1.35}
+.detail-sheet:has(.order-mine,.serving-options) .obar .btn:enabled{background:#175298;color:#fff}
+.detail-sheet:has(.order-mine,.serving-options) .obar .btn:disabled,.detail-sheet .ostep .ostep-b:disabled{opacity:1;color:#57616d}
+
+.composer-scroll textarea:not(.composer-title){min-width:0;max-width:100%;line-height:1.45;overflow-wrap:anywhere}
+.composer-shop textarea,.composer-line textarea,.composer-group-top textarea{display:block;width:100%;min-height:46px;resize:vertical;padding:10px 4px;font:inherit}
+.composer-shop textarea{padding:12px;border-radius:10px;background:var(--group-fill)}
+.composer-line textarea,.composer-group-top textarea{flex:1 1 0}
+.composer-scroll .composer-group{min-width:0;padding:12px;gap:8px}
+.composer-group .field{margin:0}
+.composer-group :is(select,summary){min-height:44px;max-width:100%;width:100%;font:inherit}
+.composer-group select{border-radius:8px;padding:6px;color:var(--label);background:var(--group-fill)}
+.composer-group summary{cursor:pointer;padding:10px 0;color:var(--button-blue);font-weight:600}
+.composer-group details[open] summary{margin-bottom:4px}
+.group-settings .composer-choices button{max-width:100%;white-space:normal}
+.composer-group .group-settings .field{padding-bottom:6px}
+.composer-scroll .stock-switch{min-width:48px;min-height:44px;padding:4px 6px;border-radius:8px;color:var(--button-blue);background:var(--group-fill)}
+.stock-switch[aria-pressed=true]{font-weight:700;text-decoration:underline}
+.sheet:has(.composer-menu,.menu-editor,.serving-options,.order-mine) :is(.shead,.foot,.obar,.main,.seg button,.composer-recent button){overflow-wrap:anywhere;white-space:normal}
+.sheet:has(.composer-menu,.menu-editor,.serving-options,.order-mine) :is(.foot,.composer-label,.composer-number){color:var(--label2)}
+.menu-editor .composer-line:has(.stock-switch){flex-wrap:wrap;gap:2px 5px}
+.menu-editor .composer-line:has(.stock-switch) textarea{min-width:35%}
+.composer-bar .foot{line-height:1.4}
+@media(min-width:768px){.composer-page .composer-groups{grid-column:1 / -1}}
+
+.cover-form,.cover-card{display:grid;min-width:0;gap:14px}
+.cover-form .field{min-width:0;padding:0}
+.cover-form .field textarea{width:100%;min-width:0;margin:0;field-sizing:content;min-height:56px;height:auto;line-height:1.5;overflow-wrap:anywhere}
+.cover-form :is(.main b,.main span),.cover-history .main b,.cover-card>*{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+.cover-scope,.cover-targets,.cover-share{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cover-scope button,.cover-targets button,.cover-share button{max-width:100%;min-width:44px;min-height:44px;padding:8px 12px;border-radius:10px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.cover-scope button,.cover-targets button{color:#29403f;background:#fff;border:1px solid #b9c9c8}
+.cover-scope button[aria-pressed=true],.cover-targets button[aria-pressed=true]{background:#e3f1ee;color:#174d49;box-shadow:inset 0 0 0 1px #28665f;border-color:#28665f;font-weight:650}
+.cover-targets[hidden]{display:none}
+.cover-form .detail-caption,.cover-form .field>span{color:#4a585c}
+.cover-form .btn,.sheet:has(.cover-card) .btn{height:auto;min-height:48px;padding:10px 16px;line-height:1.4;background:#14605c;color:#fff}
+.cover-form .btn:disabled,.sheet:has(.cover-card) .btn:disabled{opacity:1;background:#e7ecec;color:#4f5c5b}
+.cover-card{align-content:start;gap:6px;padding:18px;border:1px solid #b9cfcc;border-top:5px solid #14605c;border-radius:16px;background:#f6faf9;color:#183d3b}
+.cover-card h3,.cover-card p,.cover-message{margin:0}
+.cover-card h3{font-size:1.3rem;line-height:1.35}
+.cover-selection,.cover-audience{color:#3b5c59;font-size:.9rem}
+.cover-selection{margin:0;line-height:1.5;overflow-wrap:anywhere}
+.cover-card .cover-from{margin-top:8px;font-weight:650}
+.cover-message,.cover-audience{overflow-wrap:anywhere;white-space:pre-wrap}
+.cover-note-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;line-height:1.45}
+.cover-share .share-action{display:inline-flex;align-items:center;justify-content:center;flex:1 1 100px;margin:0;color:#124f4a;background:#e4f1ee;font-weight:600}
+.cover-history{flex-wrap:wrap}
+.cover-history .main{flex:1 1 10rem}
+@media(prefers-contrast:more){
+  .order-cover-sheet :is(button,summary,select,textarea):focus-visible{outline:3px solid currentColor;outline-offset:-3px}
+  .order-cover-sheet :is(.ochoice,.cover-scope button,.cover-targets button,.summary-tabs button)[aria-pressed=true]{text-decoration:underline;text-underline-offset:.18em}
+}
+
+.composer-scroll .composer-group select{appearance:none;display:block;height:48px;min-height:48px;line-height:1.4;padding:8px 32px 8px 10px;background:linear-gradient(45deg,transparent 50%,currentColor 51%) right 16px center / 6px 6px no-repeat,linear-gradient(-45deg,transparent 50%,currentColor 51%) right 10px center / 6px 6px no-repeat,var(--group-fill);border:1px solid var(--sep)}
 </style>
 </head><body>
 <div class="app" id="app" inert>
@@ -1617,7 +1710,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=75"></script>
-<script src="parse.js?v=75"></script>
-<script src="app.js?v=75"></script>
+<script src="config.js?v=81"></script>
+<template id="rosterParser"><script src="parse.js?v=81"></script></template>
+<script src="app.js?v=81"></script>
 </body></html>
