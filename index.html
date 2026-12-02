@@ -1487,6 +1487,47 @@ body .days>.dc.sel{background:transparent}
 }
 @media(prefers-reduced-motion:reduce){#next .next-line>.chev{transition:none}}
 </style>
+<style id="order-options-style">
+/* r60：點餐「我點的」、逐份選項、彙總分項 */
+.order-mine{padding:14px 16px;border-radius:16px;background:var(--group-fill);gap:10px}
+.omine{border:1px solid var(--sep);border-radius:14px;box-shadow:none}
+.omine-row{min-height:52px;gap:8px;padding:4px 8px 4px 14px}
+.omine-row+.omine-row{border-top:1px solid var(--sep)}
+.omine-row .main b{white-space:normal;overflow-wrap:anywhere;line-height:1.4;font-weight:500}
+.omine-del{flex:none;min-height:44px;min-width:64px;padding:0 14px;border-radius:12px;background:var(--group-fill);color:var(--red);font-size:15px;font-weight:600}
+.order-mine-actions{justify-content:flex-end;padding:0}
+.oadd{flex:none;width:44px;height:44px;border-radius:12px;background:var(--detail-wash,var(--group-fill));color:var(--detail-blue,var(--accent));font-size:24px;font-weight:400;line-height:1}
+.oitem.picked .oadd{background:color-mix(in srgb,var(--detail-blue,var(--accent)) 10%,var(--card))}
+.ochooser{display:flex;flex-direction:column;gap:6px;padding:12px 12px 4px;border-top:1px solid var(--sep);background:color-mix(in srgb,var(--detail-blue,var(--accent)) 5%,var(--card))}
+.ochooser-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.ochooser-head b{font-size:1.06rem;font-weight:650}
+.ochooser-head span,.ochooser-done{font-size:.875rem;color:var(--label2)}
+.ochooser-done{margin:0;overflow-wrap:anywhere}
+.ochoices{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
+.ochoice{min-height:52px;padding:6px 8px;border-radius:14px;background:var(--card);box-shadow:inset 0 0 0 1px var(--sep);color:var(--label);font-size:1.0625rem;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.ochoice:active{background:var(--accent-soft)}
+.ochooser .olink{align-self:flex-start}
+.option-editor{display:flex;flex-direction:column;gap:12px;min-width:0}
+.detail-sheet .osum.osum-list{display:flex;flex-direction:column;gap:0}
+.osum-item{padding:10px 0;min-width:0}
+.osum-item+.osum-item{border-top:1px solid var(--sep)}
+.osum-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:1rem}
+.osum-head span{min-width:0;overflow-wrap:anywhere}
+.osum-head b{flex:none;font-weight:600;color:var(--detail-ink,var(--label))}
+.osum-sub{margin:3px 0 0;font-size:.875rem;line-height:1.45;color:var(--label2);overflow-wrap:anywhere}
+.composer-groups .foot{margin:0 0 8px}
+.composer-group-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.composer-group{display:flex;flex-direction:column;gap:2px;padding:4px 8px 10px 14px;border:1px solid var(--sep);box-shadow:none}
+.composer-group-top{display:flex;align-items:center;gap:8px;min-width:0}
+.composer-scroll .composer-group input{width:100%;height:44px;padding:0 2px}
+.composer-scroll .composer-group-top input{flex:1;font-weight:600}
+.composer-scroll textarea.composer-group-choices{display:block;width:100%;min-height:44px;padding:11px 2px;resize:none;overflow:hidden;border:0;background:none;font:inherit;font-size:1rem;line-height:1.35;color:var(--label);overflow-wrap:anywhere}
+.composer-scroll textarea.composer-group-choices:focus{outline:none}
+.composer-group-remove{flex:none;min-height:44px;min-width:44px;padding:0 10px;color:var(--red);font-size:15px;font-weight:500}
+.composer-group-chips{display:flex;flex-wrap:wrap;gap:6px;padding-right:6px}
+.composer-group-chips span{padding:3px 10px;border-radius:10px;background:var(--group-fill);font-size:.875rem;color:var(--label);overflow-wrap:anywhere}
+.composer-group-quick button:disabled:not(.on){color:var(--label2)}
+</style>
 </head><body>
 <div class="app" id="app" inert>
   <!-- 班表 -->
@@ -1576,7 +1617,7 @@ body .days>.dc.sel{background:transparent}
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=74"></script>
-<script src="parse.js?v=74"></script>
-<script src="app.js?v=74"></script>
+<script src="config.js?v=75"></script>
+<script src="parse.js?v=75"></script>
+<script src="app.js?v=75"></script>
 </body></html>
