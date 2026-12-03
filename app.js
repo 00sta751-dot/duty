@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 90;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 91;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -8077,7 +8077,9 @@ document.addEventListener('keydown', event => {
     window.addEventListener?.('pageshow', e => { if (e.persisted) checkRestoredAccount() });
     window.addEventListener?.('popstate', checkRestoredAccount);
     if (logoutPhase) {
-      const returning = new URLSearchParams(location.search).get('lineReturn') === '1' && ss.get('dutyLoginRequested') === '1';
+      const params = new URLSearchParams(location.search);
+      const returning = ss.get('dutyLoginRequested') === '1' &&
+        (params.get('lineReturn') === '1' || liffStateQuery(params).get('lineReturn') === '1');
       if (returning) {
         initializeLine();
         await liffReady.catch(() => {});
