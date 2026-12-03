@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 92;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 93;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -7135,16 +7135,17 @@ function shareHasPrice(text) {
   return false;
 }
 
-function shareField(value, fallback, excerpt = false, orderText = false) {
+function shareField(value, fallback, excerpt = false, type = '') {
   const safe = shareText(value);
   if (!safe) return fallback;
   const check = safe.normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g, '');
   const audience = /結果|票數|誰投|投給|票選名單|投票紀錄|投票明細/;
   const visibility = /能看|可以看|可看|看[得不見到出]|可見|查[看閱詢]|可查|開[放啟]|閱覽|公開|顯示|僅|只有|只限|只供/;
   // 先檢查完整欄位，敏感資訊在摘要末端時也得換掉整段。
-  if (!shareText(check) || (!orderText && shareHasPrice(check)) ||
+  const checkPrice = type !== 'notice' && type !== 'event' && type !== 'order';
+  if (!shareText(check) || (checkPrice && shareHasPrice(check)) ||
       /匿名|undefined|null|NaN/.test(check) || (audience.test(check) && visibility.test(check))) return fallback;
-  if (orderText) return value;
+  if (type === 'order') return value;
   if (excerpt) {
     const lines = value.split(/[\r\n\u2028\u2029]+/)
       .map(line => line.replace(/[!！]+/g, ' ').trim().replace(/\s+/g, ' ')).filter(Boolean);
@@ -7356,7 +7357,7 @@ function buildShareCard(type, record) {
   let title, previewAction, previewSubject, previewEnd = '', headerNote = '', tag = style.tag, button = style.button;
   if (type === 'poll' || type === 'order') {
     const poll = type === 'poll';
-    title = shareField(record.title, poll ? '請選出你的偏好' : '一起訂餐', false, !poll);
+    title = shareField(record.title, poll ? '請選出你的偏好' : '一起訂餐', false, type);
     const deadline = shareDeadline(record.until);
     const deadlineRow = shareRow('截止', record.closed ? '已截止，可點開查看' : deadline || '由發起人截止');
     previewAction = record.closed ? (poll ? '查看已截止的投票' : '查看已截止的點餐') : (poll ? '請投票' : '請點餐');
@@ -7371,9 +7372,9 @@ function buildShareCard(type, record) {
       details.push(sharePanel([shareLine('選項', 1, '#626262'), ...list]), deadlineRow);
     } else {
       const count = Array.isArray(record.items) ? record.items.length : 0;
-      details.push(shareRow('店家', shareField(record.shop, '請見點餐頁', false, true), 2),
+      details.push(shareRow('店家', shareField(record.shop, '請見點餐頁', false, type), 2),
         shareRow('菜單', count ? '可選 ' + count + ' 種' : '點開查看餐點'),
-        ...(Array.isArray(record.groups) && record.groups.length ? [shareRow('每份選', shareField(record.groups.map(g => g.name).join('、'), '點開查看', false, true), 2)] : []),
+        ...(Array.isArray(record.groups) && record.groups.length ? [shareRow('每份選', shareField(record.groups.map(g => g.name).join('、'), '點開查看', false, type), 2)] : []),
         divider, deadlineRow);
       if (record.manage && Array.isArray(record.missing) && record.missing.length)
         details.push(shareLine('還沒點：' + record.missing.map(name => shareField(name,'同事')).join('、'),0));
@@ -7401,16 +7402,16 @@ function buildShareCard(type, record) {
     if (dates.length === 1 && ['am','pm'].includes(record.shift)) return buildOpenShiftCard(record.id, record.shift, uri + '&shift=' + record.shift);
     return dates.length === 1 ? buildDayCard(record, uri) : buildSharedDaysCard(record, dates, uri);
   } else if (type === 'event') {
-    title = shareField(record.name, '店裡的活動安排');
+    title = shareField(record.name, '店裡的活動安排', false, type);
     const date = shareDate(record.date);
     details.push(sharePanel([shareRow('日期', date || '日期待確認'),
-      shareRow('時間', shareField(record.time, '時間待確認'), 2)]),
-      shareRow('地點', shareField(record.place, '請見活動頁'), 2));
+      shareRow('時間', shareField(record.time, '時間待確認', false, type), 2)]),
+      shareRow('地點', shareField(record.place, '請見活動頁', false, type), 2));
     previewAction = '看活動';
     if (date) previewEnd = '（' + date.replace(/（.）$/, '') + '）';
   } else if (type === 'notice') {
-    title = shareField(record.title, '給同事的提醒');
-    const excerpt = shareField(record.body, '', true);
+    title = shareField(record.title, '給同事的提醒', false, type);
+    const excerpt = shareField(record.body, '', true, type);
     if (excerpt) details.push(shareLine(excerpt, 4));
     if (record.pin) tag = '重要公告';
     previewAction = tag;
