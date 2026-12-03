@@ -1,5 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 91;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
+const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
+const APP_VER = 92;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -339,7 +341,10 @@ function initializeLine() {
       if (script) { script.onload = script.onerror = null; script.remove() }
     });
   }
-  liffReady.then(() => { lineStarting = false }, () => { lineStarting = false; liffInitFailed = true });
+  liffReady.then(() => {
+    lineStarting = false;
+    if (!DEV) markBoot('liffReady');
+  }, () => { lineStarting = false; liffInitFailed = true });
 }
 // 有值班表通行證的裝置可以先看到班表，等 LINE 就緒才接受分享的那一次點擊。
 function waitForLine(button) {
@@ -518,6 +523,53 @@ function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUr
 const pendingWrites = new Set();
 const perfKey = 'dutyPerfHistory';
 let firstStateRendered = false;
+// 開頁紀錄不含帳號、網址或班表。分開存在本機資料庫，多分頁也能各留一筆。
+const bootKey = String(performanceOrigin()) + '-' + Math.random().toString(36).slice(2);
+let bootDatabase, bootRows = [{key:bootKey}];
+function performanceOrigin() {
+  return typeof performance !== 'undefined' && performance.timeOrigin || Date.now() - (bootSample.scriptStart || 0);
+}
+function syncBootHistory(save) {
+  if (!bootDatabase) return;
+  try {
+    const store = bootDatabase.transaction('opens', save ? 'readwrite' : 'readonly').objectStore('opens');
+    if (save) store.put({key:bootKey, ...bootSample}, bootKey);
+    const rows = store.getAll();
+    rows.onsuccess = () => {
+      if (save) rows.result.slice(0,-20).forEach(row => store.delete(row.key));
+      bootRows = rows.result.slice(-20);
+    };
+  } catch (_) { /* 停用儲存時仍可讀取當頁數字。 */ }
+}
+function startBootHistory() {
+  try {
+    const open = window.indexedDB.open('rosterBootTimings', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('opens');
+    open.onsuccess = () => {
+      bootDatabase = open.result;
+      bootDatabase.onversionchange = () => { bootDatabase.close(); bootDatabase = null };
+      syncBootHistory(true);
+      window.addEventListener('focus', () => syncBootHistory(false));
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) syncBootHistory(false) });
+    };
+  } catch (_) { /* 網頁其餘功能不需要本機量測資料庫。 */ }
+}
+function markBoot(key) {
+  if (bootSample[key] !== null) return;
+  bootSample[key] = bootClock();
+  syncBootHistory(true);
+}
+function markRosterFrame() {
+  const stale = document.body.classList.contains('stale');
+  const key = stale ? 'snapshotPaint' : 'latestPaint';
+  if (bootSample[key] !== null || typeof requestAnimationFrame !== 'function') return;
+  requestAnimationFrame(() => {
+    if (document.hidden || !$('gate').hidden || $('p-roster').hidden || !$('days').childElementCount ||
+        document.body.classList.contains('stale') !== stale || (!stale && !firstStateRendered)) return;
+    // rAF 在繪圖前執行，下一個任務才記這一幀完成的時間。
+    setTimeout(() => markBoot(key), 0);
+  });
+}
 function perfHistory() {
   try {
     const rows = JSON.parse(localStorage.getItem(perfKey) || '[]');
@@ -542,7 +594,8 @@ window.dutyPerf = function () {
       medianServerMs:median(rows,'serverMs'), medianSheetReads:median(rows,'sheetReads'),
       medianFirstConfirmedMs:median(rows,'firstConfirmedMs')};
   });
-  return {state, recent};
+  const boot = bootRows.map(({key, ...times}) => key === bootKey ? {...bootSample} : times);
+  return {state, recent, boot};
 };
 // 點擊來源要在事件捕獲階段記下，因為表單有時會在發送前立即重畫。
 let writeSource = null;
@@ -730,6 +783,7 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
       });
     const j = await Promise.race([response, timeout]);
     if (logoutPhase) return false;
+    if (action === 'state') markBoot('stateResponse');
     const timing = j.timing;
     perfSample = {at:Date.now(), front:APP_VER, action,
       outcome:j.error || j.readOnly || j.confirmed === false ? 'error' : j.need ? 'gate' : 'ok',
@@ -1152,7 +1206,7 @@ function apply(j, fromCache = false) {
     const months = scheduledMonths(S.roster);
     ym = months.find(month => month >= current) || months[months.length - 1] || current;
   }
-  if (!followSharedLink()) render();
+  if (!followSharedLink()) render(fromCache);
   if (released) toast('你原本的 ' + full(released.k) + ' 已開放認領');
   if (!fromCache) scheduleTour();
 }
@@ -1249,6 +1303,7 @@ function recordShareButton(type, id) {
     if (!S || document.body.classList.contains("stale")) return;
     const record = (S[key] || []).find(x => x.id === id);
     if (!record) return;
+    if (type === "notice") return S.me && !S.need && !verificationPending ? record : null;
     if (type === "swap") return myParty(record, 'from') && record.state === "wait" ? record : null;
     const allowed = type === "poll" || type === "order" ? record.manage : S.admin;
     return allowed ? record : null;
@@ -2202,6 +2257,7 @@ function renderTabs() {
     t.append(account);
   }
   ["roster", "board", "community", "wish", "admin"].forEach(id => { if (!defs.some(d => d[0] === id)) $("p-" + id).hidden = true });
+  if (tab === 'roster') markRosterFrame();
 }
 
 // 桌面將選日明細與紀錄收在固定側欄；手機按實際閱讀和鍵盤順序放在月曆後方。
@@ -2854,7 +2910,7 @@ function renderNextShift(today) {
   details.ontoggle = () => { if (details.isConnected) updateList() };
 }
 
-function render() {
+function render(snapshotOnly = false) {
   if (!S) return;
   renderTabs();
   renderMonthNav();
@@ -2954,6 +3010,8 @@ function render() {
     log.append(row("swap-history", [m, pending ? recordShareButton("swap", r.id) : result, pending ? shiftReplyButton("withdraw",r) : status]));
   });
 
+  // 快照只能看班表，其餘分頁等收到最新資料再建立。
+  if (snapshotOnly) return;
   renderBoard(today);
 
   // 許願池
@@ -7023,7 +7081,7 @@ const shareStyles = {
   poll:   { tag: '店內投票', color: '#7043B5', button: '去投票' },
   order:  { tag: '店內點餐', color: '#AC4708', button: '我要點餐' },
   event:  { tag: '店內活動', color: '#217447', button: '看活動' },
-  notice: { tag: '店內公告', color: '#B63843', button: '看公告' },
+  notice: { tag: '店內公告', color: '#B63843', button: '看完整公告' },
   swap:   { tag: '換班邀請', color: '#205FB5', button: '挑一班換給他' },
   cover:  { tag: '徵代班', color: '#14605C', button: '我來代' },
   result: { tag: '值班異動', color: '#205FB5', button: '查看這筆紀錄' },
@@ -7087,10 +7145,13 @@ function shareField(value, fallback, excerpt = false, orderText = false) {
   if (!shareText(check) || (!orderText && shareHasPrice(check)) ||
       /匿名|undefined|null|NaN/.test(check) || (audience.test(check) && visibility.test(check))) return fallback;
   if (orderText) return value;
-  const display = excerpt
-    ? value.trim().split(/\r\n|[\r\n\u2028\u2029]/).slice(0, 2).map(line => shareText(line)).join('\n')
-    : safe;
-  return shareClip(display.replace(/[!！]+/g, ' ').trim() || fallback, 180);
+  if (excerpt) {
+    const lines = value.split(/[\r\n\u2028\u2029]+/)
+      .map(line => line.replace(/[!！]+/g, ' ').trim().replace(/\s+/g, ' ')).filter(Boolean);
+    const firstLines = lines.slice(0, 3).join('\n');
+    return shareClip(firstLines + (lines.length > 3 ? '…' : ''), 60);
+  }
+  return shareClip(safe.replace(/[!！]+/g, ' ').trim() || fallback, 180);
 }
 
 function shareDate(value) {
@@ -7292,7 +7353,7 @@ function buildShareCard(type, record) {
   const style = shareStyles[type];
   const details = [];
   const divider = { type: 'separator', color: '#E0E0E0' };
-  let title, previewAction, previewSubject, previewEnd = '', headerNote = '', button = style.button;
+  let title, previewAction, previewSubject, previewEnd = '', headerNote = '', tag = style.tag, button = style.button;
   if (type === 'poll' || type === 'order') {
     const poll = type === 'poll';
     title = shareField(record.title, poll ? '請選出你的偏好' : '一起訂餐', false, !poll);
@@ -7349,10 +7410,11 @@ function buildShareCard(type, record) {
     if (date) previewEnd = '（' + date.replace(/（.）$/, '') + '）';
   } else if (type === 'notice') {
     title = shareField(record.title, '給同事的提醒');
-    const excerpt = typeof record.body === 'string' && record.body.trim()
-      ? shareField(record.body, '點開公告看完整內容。', true) : '這則公告只有標題。';
-    details.push(divider, shareRow('摘要', excerpt, 2));
-    previewAction = '看公告';
+    const excerpt = shareField(record.body, '', true);
+    if (excerpt) details.push(shareLine(excerpt, 4));
+    if (record.pin) tag = '重要公告';
+    previewAction = tag;
+    previewSubject = excerpt ? title + '｜' + excerpt.replace(/\n/g, ' ') : title;
   } else {
     const name = shareField(record.from, '同事');
     const acrossYears = typeof record.a === 'string' && typeof record.b === 'string' && !!record.b &&
@@ -7383,17 +7445,19 @@ function buildShareCard(type, record) {
 
   const prefix = previewAction ? previewAction + '：' : '';
   const altText = prefix + shareClip(previewSubject || title, 100 - prefix.length - previewEnd.length) + previewEnd;
-  const header = [{ type: 'text', text: style.tag, size: 'xs', weight: 'bold', color: style.tagColor || '#FFFFFF', flex: 0 }];
+  const header = [{ type: 'text', text: tag, size: 'xs', weight: 'bold', color: style.tagColor || '#FFFFFF', flex: 0 }];
   if (headerNote || style.note) header.push({ type: 'text', text: headerNote || style.note, size: 'xs', color: style.note && !headerNote ? '#BDBDBD' : '#FFFFFF', align: 'end', flex: 1 });
+  const action = { type: 'uri', label: button, uri };
   return { type: 'flex', altText, contents: {
     type: 'bubble', size: 'mega',
+    ...(type === 'notice' ? { action } : {}),
     header: { type: 'box', layout: 'horizontal', paddingAll: 'lg', paddingTop: 'md', paddingBottom: 'md',
       spacing: 'sm', backgroundColor: style.color, contents: header },
     body: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'lg', spacing: 'lg', contents: [
       { ...shareLine(title, 3), size: 'xl', weight: 'bold' }, ...details
     ] },
     footer: { type: 'box', layout: 'vertical', backgroundColor: '#FFFFFF', paddingAll: 'lg', paddingTop: '0px', contents: [
-      { type: 'button', style: 'primary', height: 'sm', color: style.color, action: { type: 'uri', label: button, uri } }
+      { type: 'button', style: 'primary', height: type === 'notice' ? 'md' : 'sm', color: style.color, action }
     ] }
   } };
 }
@@ -8047,6 +8111,7 @@ document.addEventListener('keydown', event => {
 /* ---------- 啟動 ---------- */
 (async () => {
   try {
+    setTimeout(startBootHistory, 0);
     // A suspended page can miss storage events while in the back/forward cache.
     // Hide its old frame before caching, then recheck the shared sign-out flag.
     function checkRestoredAccount() {
