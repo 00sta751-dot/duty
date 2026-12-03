@@ -1,5 +1,5 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
-const APP_VER = 89;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 90;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -10,7 +10,7 @@ const logoutFlag = 'rosterManualSignIn';
 function savedLogoutPhase() {
   try { return localStorage.getItem(logoutFlag) || '' } catch (_) { return '' }
 }
-let logoutPhase = savedLogoutPhase() || new URLSearchParams(location.search).get('signedOut') || '';
+let logoutPhase = savedLogoutPhase();
 let logoutRunning = false;
 const sharedDestinations = {
   poll: ['community', 'polls', '這個投票'], order: ['community', 'orders', '這份點餐'],
@@ -56,8 +56,6 @@ function rememberShare(target) {
   if (target && !logoutPhase) ss.set('dutyShared', targetQuery(target));
   return target;
 }
-// LINE 的登入或二次導向可能重寫網址。只暫存這個分頁要開的類型、編號。
-let pendingShare = rememberShare(incomingShare()) || sharedTarget(new URLSearchParams(ss.get('dutyShared') || ''));
 let linkedShiftKey = null;
 function clearSharedAddress() {
   ss.remove('dutyShared');
@@ -375,6 +373,22 @@ const sess = {
     } catch (e) { memorySession = entry }
   }
 };
+// 網址只能提示登入；清除本機資料的依據是這個瀏覽器的登出旗標。
+function signInHintFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const values = params.getAll('signedOut');
+  if (!values.length) return false;
+  if (values.length === 1 && (values[0] === '1' || values[0] === 'pending') && !sess.get()?.session) return true;
+  params.delete('signedOut');
+  const query = params.toString();
+  try {
+    window.history.replaceState(window.history.state, '', location.pathname + (query ? '?' + query : '') + (location.hash || ''));
+  } catch (_) {}
+  return false;
+}
+const signInHint = !logoutPhase && signInHintFromUrl();
+// LINE 的登入或二次導向可能重寫網址。只暫存這個分頁要開的類型、編號。
+let pendingShare = signInHint ? null : rememberShare(incomingShare()) || sharedTarget(new URLSearchParams(ss.get('dutyShared') || ''));
 function inExternalLineBrowser() {
   // A normal URL opened in LINE's in-app browser also reports isInClient=false.
   const lineBrowser = /\bLine\/[\d.]+/i.test(window.navigator?.userAgent || '');
@@ -422,7 +436,7 @@ function showSignedOut() {
       if (!liffReady || liffInitFailed) initializeLine();
       await liffReady;
       if (liff.isLoggedIn()) liff.logout();
-      ss.set('dutyLoginRequested', '1');
+      if (logoutPhase) ss.set('dutyLoginRequested', '1');
       liff.login({redirectUri:location.href.split(/[?#]/)[0] + '?lineReturn=1'});
     } catch (_) { $('gp').textContent = 'LINE 登入未開啟，請檢查網路後再試一次。' }
     finally { button.disabled = false }
@@ -8038,7 +8052,7 @@ document.addEventListener('keydown', event => {
     function checkRestoredAccount() {
       const sharedPhase = savedLogoutPhase();
       const current = sess.get()?.session || '';
-      if (!sharedPhase && current && (logoutPhase === '1' || (displayedSession && displayedSession !== current))) {
+      if (!sharedPhase && current && (logoutPhase || signInHint || (displayedSession && displayedSession !== current))) {
         // A different login completed while this tab was frozen. Leave its
         // storage intact and let a clean document render the current account.
         document.body.classList.add('account-suspended');
@@ -8048,14 +8062,14 @@ document.addEventListener('keydown', event => {
       const phase = sharedPhase || logoutPhase;
       if (phase && !logoutRunning) {
         logoutPhase = phase;
-        clearDutyStorage(phase === 'pending');
+        if (sharedPhase) clearDutyStorage(phase === 'pending');
         if (phase === 'pending') showPendingLogout();
         else showSignedOut();
       }
       document.body.classList.remove('account-suspended');
     }
     window.addEventListener?.('storage', e => {
-      if ((e.key === logoutFlag && e.newValue) || (e.key === 'dutySession' && e.newValue && displayedSession)) checkRestoredAccount();
+      if ((e.key === logoutFlag && e.newValue) || (e.key === 'dutySession' && e.newValue && (displayedSession || logoutPhase || signInHint))) checkRestoredAccount();
     });
     window.addEventListener?.('pagehide', () => {
       if (!DEV) document.body.classList.add('account-suspended');
@@ -8072,6 +8086,7 @@ document.addEventListener('keydown', event => {
       if (logoutPhase) { checkRestoredAccount(); return }
       ss.remove('dutyLoginRequested');
     }
+    if (signInHint) { showSignedOut(); return }
     const cached = readPublicCache();
     // 有通行證才先顯示上次的班表（灰階、不能按），伺服器回來後立刻換成最新。
     if (!pendingShare && cached && cached.me && cached.roster && typeof cached.roster === "object" && (sess.get() || DEV)) {
