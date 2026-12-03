@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 93;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 94;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -135,7 +135,12 @@ function followSharedLink() {
   clearSharedAddress();
   return true;
 }
-async function checkVersion() {
+let versionRead;
+function checkVersion() {
+  if (!versionRead) versionRead = readVersion().finally(() => { versionRead = null });
+  return versionRead;
+}
+async function readVersion() {
   try { const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const j = await r.json();
     if (logoutPhase || !(j.v > APP_VER) || ss.get("dutyVerTried") === String(j.v)) return;
     for (let i = 0; i < 100 && busy; i++) await new Promise(r => setTimeout(r, 150));   // 有請求在跑就等它結束再換版（不能直接跳過：背景讀取幾乎每次都同時在跑，跳過就等於永遠不更新）
@@ -372,6 +377,8 @@ const sess = {
   set(session, subject = '') {
     const entry = session ? { session, subject } : null;
     try {
+      const previous = this.get();
+      if (previous?.session !== session || previous?.subject !== subject) localStorage.removeItem('dutyPublicPair');
       if (entry) localStorage.setItem("dutySession", JSON.stringify(entry));
       else localStorage.removeItem("dutySession");
       memorySession = undefined;
@@ -521,6 +528,7 @@ async function creds() {
 }
 function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUri: loginRedirectUri() }) }
 const pendingWrites = new Set();
+let pendingRead;
 const perfKey = 'dutyPerfHistory';
 let firstStateRendered = false;
 // 開頁紀錄不含帳號、網址或班表。分開存在本機資料庫，多分頁也能各留一筆。
@@ -578,6 +586,16 @@ function perfHistory() {
 }
 function savePerf(sample) {
   try { localStorage.setItem(perfKey, JSON.stringify([...perfHistory().slice(-19), sample])) } catch (_) { }
+}
+function perfPhases(phases) {
+  if (!phases || typeof phases !== 'object') return;
+  const result = {};
+  for (const name of ['auth','lock','read','compute','write','publish','other']) {
+    const part = phases[name];
+    if (Number.isSafeInteger(part?.ms) && part.ms >= 0 && Number.isSafeInteger(part.count) && part.count >= 0)
+      result[name] = {ms:part.ms, count:part.count};
+  }
+  return result;
 }
 window.dutyPerf = function () {
   const recent = perfHistory();
@@ -660,6 +678,14 @@ function api(action, extra, edit, onFailure, onSuccess, showSuccessToast = true)
   const key = write && !['previewDeleteMonth','previewUndoImportRoster','previewRestoreMonthRoster'].includes(action) && !edit && JSON.stringify([owner, action, extra]);
   if (key && pendingWrites.has(key)) return Promise.resolve(false);
   if (key) pendingWrites.add(key);
+  // 只有相鄰、沒有個別回呼的同一筆讀取可合併。中間夾了寫入就必須再讀。
+  let readKey;
+  if (!write && !edit && !onFailure && !onSuccess) {
+    const saved = sess.get(), scope = confirmedState?.wishScope || saved?.subject;
+    readKey = JSON.stringify([action, extra, owner, saved, sharedRequestTarget(), scope, wishReceiptRows(scope)]);
+    if (pendingRead?.key === readKey) return pendingRead.result;
+  }
+  pendingRead = null;
   const job = write ? {action, view, owner:confirmedState?.wishScope, source:writeSource, showSuccessToast} : null;
   if (job) { writing.add(job); syncWriteFeedback() }
   // 從排進來算到回讀結束；前一筆與下一筆之間也不能換版。
@@ -690,9 +716,11 @@ function api(action, extra, edit, onFailure, onSuccess, showSuccessToast = true)
     return ok;
   }).finally(() => {
     if (key) pendingWrites.delete(key);
+    if (pendingRead?.result === result) pendingRead = null;
     if (--requestCount === 0) { busy = false; document.body.classList.remove("busy"); syncSwapReplyButtons(); scheduleTour() }
   });
   requestTail = result.catch(() => {});
+  if (readKey) pendingRead = {key:readKey, result};
   return result;
 }
 function memberFormTarget(person) {
@@ -702,6 +730,41 @@ function readerMessage(message, fallback) {
   if (typeof message === 'string' && message.includes('每月店務表的 JSON 內容損壞')) return '這個月的店務資料讀不到，請找排班人員核對後再匯入。';
   return typeof message === 'string' && /[\u3400-\u9fff]/.test(message) &&
     !/\b(?:Exception|Error|TypeError|SyntaxError|JSON|stack trace|HTTP\s*\d{3})\b/i.test(message) ? message : fallback;
+}
+// The server groups adjacent shifts by month only for clients that request it.
+// Expand the authorized response before the usual validation, UI and snapshot path.
+function unpackRosterWire(reply) {
+  if (Array.isArray(reply)) {
+    const [tag, payload, numbers] = reply;
+    if (tag !== 57 || reply.length !== 3 || !payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        !Array.isArray(numbers) || numbers.length !== 16 || numbers[1] > 1 ||
+        !numbers.every(n => Number.isSafeInteger(n) && n >= 0)) throw Error('班表格式錯誤');
+    const timing = {totalMs:0,sheetReads:numbers[0],cacheHit:!!numbers[1],phases:{}};
+    ['auth','lock','read','compute','write','publish','other'].forEach((key,i) => {
+      const ms = numbers[2 + i*2];
+      timing.phases[key] = {ms,count:numbers[3 + i*2]};
+      timing.totalMs += ms;
+    });
+    payload.timing = timing;
+    return payload;
+  }
+  if (!reply || !Object.prototype.hasOwnProperty.call(reply, 'rosterMonths57')) return reply;
+  const groups = reply.rosterMonths57;
+  if ('roster' in reply || !Array.isArray(groups)) throw Error('班表格式錯誤');
+  const roster = {};
+  for (const group of groups) {
+    if (!Array.isArray(group) || group.length !== 2 || !/^\d{4}-\d{2}$/.test(group[0]) ||
+        !group[1] || typeof group[1] !== 'object' || Array.isArray(group[1])) throw Error('班表格式錯誤');
+    for (const [slot, value] of Object.entries(group[1])) {
+      if (!/^\d{2}\|(?:am|pm)$/.test(slot)) throw Error('班表格式錯誤');
+      const key = group[0] + '-' + slot;
+      if (Object.prototype.hasOwnProperty.call(roster, key)) throw Error('班表格式錯誤');
+      roster[key] = value;
+    }
+  }
+  reply.roster = roster;
+  delete reply.rosterMonths57;
+  return reply;
 }
 function validReply(j) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return false;
@@ -714,6 +777,7 @@ function validReply(j) {
 }
 async function request(action, extra, edit, onFailure, onSuccess, afterLogin = false) {
   const originalExtra = extra;
+  const openingShare = action === 'state' && !!pendingShare;
   if (verificationPending && action !== 'state') {
     if (edit) { pendingQuick.delete(edit); projectQuick() }
     if (onFailure) onFailure('班表待核對，請先重新讀取。', false);
@@ -722,7 +786,10 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
   let tmo, perfSample;
   try {
     const c = await creds();
-    if (logoutPhase) return false;
+    // 測試模式用網址身分，會略過不相符的本機通行證。正式 LINE 首登必須仍無通行證。
+    const ignoredDevSession = openingShare && DEV && !c.session ? sess.get()?.session : undefined;
+    if (logoutPhase || (openingShare && !sameSharedReader(c, ignoredDevSession))) return false;
+    if (openingShare && displayedSession && c.session !== displayedSession) gate('確認登入中', '正在讀取目前帳號的資料。');
     const read = action === 'state' || action === 'log';
     if (confirmedState?.wishScope && c.subject && c.subject !== confirmedState.wishScope) {
       clearMemberState(); gate('確認登入中', '正在讀取目前帳號的資料。');
@@ -748,6 +815,7 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     const shared = sharedRequestTarget();
     extra = {...extra, storeOpsProtocol:1, orderIdentityProtocol:1, shiftIdentityProtocol:1, boardDeleteProtocol:1, memberIdentityProtocol:1, eventCategoryProtocol:1, swapPairProtocol:1, orderOptionProtocol:1, orderWorkflowProtocol:1};
     extra.shiftHistoryProtocol = 1;
+    extra.rosterWire = 1;
     extra.wishProtocol = 1;
     if (['state','accept','take','claimShift'].includes(action) || shared?.type === 'result') extra.shiftResultProtocol = 1;
     if (afterLogin && c.session && c.subject) extra.wishScope = c.subject;
@@ -777,12 +845,16 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     const receipts = wishReceiptRows(scope);
     const response = fetch(CFG.api, { signal: ctl?.signal, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, wishScope: scope, tokens: receipts.map(wishReceiptValue) }, auth, extra, shared ? { shared } : {})) })
       .then(async res => {
-        const reply = await res.json();
+        const reply = unpackRosterWire(await res.json());
         if (!validReply(reply) || (res.ok === false && !reply.error)) throw Error();
         return reply;
       });
     const j = await Promise.race([response, timeout]);
-    if (logoutPhase) return false;
+    if (logoutPhase || (openingShare && !sameSharedReader(c, ignoredDevSession, j))) return false;
+    if (openingShare) {
+      $('gl').replaceChildren();
+      $('gl').hidden = true;
+    }
     if (action === 'state') markBoot('stateResponse');
     const timing = j.timing;
     perfSample = {at:Date.now(), front:APP_VER, action,
@@ -790,6 +862,7 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
       roundTripMs:Math.max(0, Date.now() - startMs), firstConfirmedMs:null,
       serverMs:Number.isFinite(timing?.totalMs) ? timing.totalMs : null,
       sheetReads:Number.isInteger(timing?.sheetReads) ? timing.sheetReads : null,
+      phases:perfPhases(timing?.phases),
       cacheHit:typeof timing?.cacheHit === 'boolean' ? timing.cacheHit : null};
     delete j.timing;
     if (j.error && j.error !== 'LOGIN') j.error = readerMessage(j.error, '系統忙線，請再試一次');
@@ -861,7 +934,7 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     if (onSuccess) onSuccess(createdId, j);
     return true;
   } catch (e) {
-    if (logoutPhase) return false;
+    if (logoutPhase || (openingShare && observeSharedLogout())) return false;
     if (e?.message === '登入畫面未開啟') {
       if (edit) { pendingQuick.delete(edit); projectQuick() }
       if (onFailure) onFailure(e.message, false);
@@ -1116,6 +1189,8 @@ function readPublicCache() {
     if (!Number.isFinite(previous?.now)) throw Error('班表快取缺少時間');
     // 只留全店都看得到的班表、公告、活動，讓下次打開立刻有畫面（澤君 1129「操作很不順暢」，霸告 1130 定）。
     const clean = publicCache(previous);
+    if (typeof previous.previewTag === 'string' && /^[a-z0-9]{24}$/.test(previous.previewTag))
+      clean.previewTag = previous.previewTag;
     const compact = JSON.stringify(clean);
     if (raw !== compact) localStorage.setItem("dutyState", compact);
     return clean;
@@ -1124,6 +1199,62 @@ function readPublicCache() {
     try { if (raw != null) localStorage.removeItem("dutyState") } catch (_) { }
     return null;
   }
+}
+function publicPair(subject, create = false) {
+  if (!subject) return '';
+  try {
+    const key = 'dutyPublicPair', stored = JSON.parse(localStorage.getItem(key) || 'null');
+    if (stored?.subject === subject && typeof stored.tag === 'string' && /^[a-z0-9]{24}$/.test(stored.tag)) return stored.tag;
+    if (create) {
+      const tag = opId();
+      localStorage.setItem(key, JSON.stringify({subject,tag}));
+      return tag;
+    }
+  } catch (_) { /* 儲存停用時，卡片直接等伺服器。 */ }
+  return '';
+}
+function previewLineSubject() {
+  if (DEV) return new URLSearchParams(location.search).get('u') || 'U1';
+  return !liffInitFailed && typeof liff !== 'undefined' && liff.isLoggedIn() && liff.getDecodedIDToken?.()?.sub;
+}
+function observeSharedLogout() {
+  const phase = savedLogoutPhase();
+  if (!phase) return false;
+  logoutPhase = phase;
+  clearDutyStorage(phase === 'pending');
+  if (phase === 'pending') showPendingLogout(); else showSignedOut();
+  return true;
+}
+function sameSharedReader(credentials, ignoredDevSession, reply) {
+  const line = previewLineSubject();
+  const saved = sess.get();
+  if (observeSharedLogout()) return false;
+  const subject = credentials.subject || reply?.wishScope;
+  const verifiedLine = credentials.receiptScope || (!credentials.session && credentials.subject);
+  const expectedPass = credentials.session || ignoredDevSession;
+  const owners = [line, reply?.wishScope, credentials.session && saved?.subject];
+  if ((saved?.session || undefined) === expectedPass && (!verifiedLine || line === verifiedLine) &&
+      owners.every(owner => !owner || !subject || owner === subject)) return true;
+  gate('確認登入中', '正在讀取目前帳號的資料。');
+  location.replace(loginRedirectUri());
+  return false;
+}
+function previewPublicShare(cached, openingSession) {
+  if (!cached || !pendingShare || logoutPhase || savedLogoutPhase()) return;
+  const {type, id} = pendingShare;
+  if (type !== 'event' && type !== 'notice') return;
+  const collection = cached[sharedDestinations[type][1]];
+  const record = Array.isArray(collection) && collection.find(entry => entry?.id === id);
+  const line = previewLineSubject();
+  const saved = sess.get();
+  if (!record || !saved?.session || saved.session !== openingSession || !cached.previewTag ||
+      line !== saved.subject || publicPair(saved.subject) !== cached.previewTag || savedLogoutPhase()) return;
+  // 卡片的通知摘要已過公開欄位篩選。等待最新權限時，保留原導向且不開放任何操作。
+  const card = buildShareCard(type, record);
+  if (!card) return;
+  displayedSession = saved.session;
+  gate('載入中', '正在讀取班表…', [row('', [main(card.altText,
+    '上次讀取是 ' + new Date(cached.now).toLocaleString('zh-TW', {timeZone:'Asia/Taipei'}))])]);
 }
 function wipePrivate() { ["storeBoard", "cleaningAlerts", "sheetWarnings", "title", "sub", "tabs", "mon", "next", "days", "holidayFeature", "sentInvites", "dayh", "dayd", "memberMenu", "notes", "eventFilters", "events", "log", "logToggle", "covers", "openShiftList", "inbox", "wishList", "wishH", "myWish", "pend", "adminPend", "adminLog", "rosterImportMenu", "sb", "communityList", "communityPast", "communityToggle", "communityCreate", "communitySummary"].forEach(id => { const n = $(id); if (n) n.replaceChildren() }) }
 function clearMemberState() {
@@ -1179,7 +1310,7 @@ function apply(j, fromCache = false) {
     $("st").textContent = $("ss").textContent = "";
     if ($("toast").classList.contains("actionable")) toast("");
   }
-  if (j.need) { try { localStorage.removeItem("dutyState") } catch (e) { } }
+  if (j.need) { try { localStorage.removeItem("dutyState"); localStorage.removeItem('dutyPublicPair') } catch (e) { } }
   if (j.need === "claim") {
     if (j.rejected) {
       const actions = el('div','btns'), retry = el('button','btn','重新申請');
@@ -1199,7 +1330,15 @@ function apply(j, fromCache = false) {
   quickIssues.forEach(issue => { issue.uncertain = false });
   skew = fromCache ? 0 : j.now - Date.now(); $("gate").hidden = true; syncInteraction();
   if (!fromCache) {
-    try { localStorage.setItem("dutyState", JSON.stringify(publicCache(j))) } catch (e) { }
+    try {
+      const snapshot = publicCache(j);
+      const saved = sess.get();
+      if (saved?.session && saved.subject && saved.subject === j.wishScope) {
+        const tag = publicPair(saved.subject, true);
+        if (tag) snapshot.previewTag = tag;
+      }
+      localStorage.setItem("dutyState", JSON.stringify(snapshot));
+    } catch (e) { }
   }
   if (!ym) {
     const current = todayStr().slice(0, 7);
@@ -8155,7 +8294,10 @@ document.addEventListener('keydown', event => {
       ss.remove('dutyLoginRequested');
     }
     if (signInHint) { showSignedOut(); return }
+    checkVersion();
+    if (!liffReady) initializeLine();
     const cached = readPublicCache();
+    const openingSession = pendingShare && sess.get()?.session;
     // 有通行證才先顯示上次的班表（灰階、不能按），伺服器回來後立刻換成最新。
     if (!pendingShare && cached && cached.me && cached.roster && typeof cached.roster === "object" && (sess.get() || DEV)) {
       const previousTab = tab;
@@ -8167,14 +8309,14 @@ document.addEventListener('keydown', event => {
       } catch (e) { document.body.classList.remove("stale") }
       finally { tab = previousTab }
     }
-    checkVersion();
-    if (!liffReady) initializeLine();
     if (!DEV && (pendingShare || new URLSearchParams(location.search).has('liff.state'))) {
       // 初次導向時 SDK 需要完整網址；等它完成後才讀取資料並清除分享參數。
       await liffReady.catch(() => {});
+      if (logoutPhase || observeSharedLogout()) return;
       pendingShare = rememberShare(incomingShare()) || pendingShare;
     }
     $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
+    if (pendingShare) previewPublicShare(cached, openingSession);
     const ready = await api("state");
     if (!ready && S && document.body.classList.contains("stale")) {
       $("sub").textContent = "目前顯示上次的班表。連線後請重新整理。";
