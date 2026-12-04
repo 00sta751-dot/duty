@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 94;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 95;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -7274,7 +7274,106 @@ function shareHasPrice(text) {
   return false;
 }
 
+// Match on a normalized copy and remove only the matched spans in the original.
+// The source indices also cover full-width digits, combining forms and invisible separators.
+const boardRoadAddress = /(?:[\p{Script=Han}]{2,4}[市縣])?(?:[\p{Script=Han}]{1,5}[鄉鎮市區])?(?:[\p{Script=Han}]{1,5}[里村])?[\p{Script=Han}一二三四五六七八九十0-9]{1,9}(?:路|街|大道)(?:[一二三四五六七八九十0-9]+段)?(?:\d+巷)?(?:\d+弄)?[0-9一二三四五六七八九十百]+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+[樓F](?:之\d+)?)?/giu;
+const boardVillageAddress = /[\p{Script=Han}]{2,4}[市縣][\p{Script=Han}]{1,5}[鄉鎮市區][\p{Script=Han}]{1,5}[村里](?:[0-9一二三四五六七八九十]+鄰)?[\p{Script=Han}]{0,8}\d+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+樓(?:之\d+)?)?/gu;
+const boardPrivatePatterns = [
+  /[\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+/gi,
+  /(?:^|[^a-z0-9])([a-z](?:[1289]\d{8}|[a-d]\d{8}))(?![a-z0-9])/gi,
+  /(?:^|[^\d(])((?:\+?886[ .()-]*(?:\(0\)[ .-]*)?|\(?0[ .()-]*)(?:9(?:[ .()-]*\d){8}|[2-8](?:[ .()-]*\d){7,8})(?!\d)(?:[ \t]*(?:分機|ext\.?|#)[ \t]*\d+)?)/gi,
+  /(?:^|\D)(\d{3,4}-\d{4})(?!\d)/g,
+  /(?:市話|電話|聯絡電話)\s*[:=]\s*(\d{7,8})(?!\d)/g,
+  boardRoadAddress, boardVillageAddress,
+  /(?:LINE\s*(?:ID|帳號|帳戶)\s*(?:[:=]\s*|是\s*|\s+)|LINE\s*[:=]\s*|LINE\s+(?=@))(@?[a-z\d_.-]{2,})/gi,
+  /(?:帳密|帳號|密碼|口令|金鑰|權杖|token|session|cookie|api[-_ ]?key|password|passwd|secret|bearer)(?:\s*[:=]\s*|\s+(?=[a-z\d_"「\x27])|[是為]\s*)("[^"\n]+"|'[^'\n]+'|「[^」\n]+」|[^\s，。；、！？【】（）,;!]+)/gi,
+  /(?:https?:\/\/)?line\.me\/(?:ti\/p\/|R\/ti\/p\/)[^\s，。；、！？]+/gi,
+  /(?:聯絡人|聯絡姓名)\s*[:：]\s*([^\s，。；、！？]+)/g,
+  /(?:^|[^\w-])((?:sk-[a-z\d_-]{16,}|AIza[\w-]{35}))(?![\w-])/gi,
+  /(?:^|[^\w.])(@[a-z\d_.-]{2,})/gi
+];
+function boardShareText(value) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  let check = '', offset = 0;
+  const starts = [], ends = [];
+  for (const ch of value) {
+    const part = ch.normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g,'');
+    for (let i=0;i<part.length;i++) { starts.push(offset); ends.push(offset+ch.length); }
+    check += part;
+    offset += ch.length;
+  }
+  // Preserve the existing fallback for invalid renderer values in free-text fields.
+  if (/undefined|null|NaN/.test(check)) return '';
+  const spans = [];
+  for (const pattern of boardPrivatePatterns) {
+    for (const match of check.matchAll(pattern)) {
+      const end = match.index+match[0].length;
+      let first = end-(match[1] || match[0]).length;
+      // 地址前的指示詞不是住址。例如「請至台北市…號集合」要保留「請至」與「集合」。
+      if (pattern === boardRoadAddress || pattern === boardVillageAddress) {
+        const lead = /^(?:.*?(?:請(?:前往|移駕|到|至|在)|集合於|地點為|地址為|位於|前往|送至|寄至|請送到))/.exec(match[0]);
+        if (lead) first += lead[0].length;
+      }
+      spans.push([starts[first],ends[end-1]]);
+    }
+  }
+  if (!spans.length) return value.trim();
+  let text = '', from = 0;
+  for (const [start,end] of spans.sort((a,b)=>a[0]-b[0] || b[1]-a[1])) {
+    if (end <= from) continue;
+    if (!from || start >= from) text += value.slice(from,start)+'…';
+    from = end;
+  }
+  return (text+value.slice(from)).trim();
+}
+function boardShareClip(line, limit) {
+  if (line.length <= limit) return line;
+  const boundaries = /[。；、！？!?;]|[.,，](?![0-9０-９])|\s+(?=\S)/g;
+  let end = 0;
+  for (const cut of line.matchAll(boundaries)) {
+    const boundary = cut.index+cut[0].length;
+    if (boundary >= limit) break;
+    end = boundary;
+  }
+  if (end) return line.slice(0,end).trimEnd()+'…';
+  // A single uninterrupted identifier or long clause cannot be clipped safely.
+  // A subsequent complete clause can still supply an original-text excerpt.
+  for (const clause of line.split(/[。；！？!?;]/).slice(1)) {
+    const text = clause.trim();
+    if (text && text.length < limit) return text;
+  }
+  return '';
+}
+function boardExcerpt(value) {
+  if (typeof value !== 'string') return '';
+  const lines = value.split(/[\r\n\u2028\u2029]+/).map(line=>line.trim()).filter(Boolean);
+  const candidates = [];
+  for (const [index,raw] of lines.entries()) {
+    if (/^(?:【[^【】]+】|(?:注意(?:事項)?|說明|溫馨提醒)\s*[:：]?|(?:各位(?:同事|夥伴|伙伴|同仁)?|大家)(?:大家)?(?:好|早安|午安|晚安|辛苦了)|各位(?:同事|同仁|夥伴)?早|哈囉(?:大家|各位)?|您好|早安|午安|晚安)[，,！!。\s]*$/.test(raw)) continue;
+    if (/^(?:以下(?:為|是)?(?:通知|說明|注意事項)|請(?:大家)?(?:留意|注意|參考以下(?:說明)?|詳見(?:下方|以下))|感謝(?:大家|各位)(?:協助|配合)?)[。！!：:\s]*$/.test(raw)) continue;
+    const valueOnly = index > 0 && /^(?:帳密|帳號|密碼|金鑰|token|cookie|password|api[-_ ]?key|LINE\s*(?:ID|帳號)|聯絡人)\s*[:：=]$/i.test(lines[index-1]);
+    if (valueOnly || /^(?:聯絡人|聯絡姓名)\s*[:：]\s*[^\s，。；、！？]+$/.test(raw)) continue;
+    const line = boardShareClip(boardShareText(raw),60);
+    if (!line || /^[…\s]+$/.test(line)) continue;
+    const date = /(?:\d{1,2}[月/:：]\d{1,2}|[週周星期][一二三四五六日天]|\d+\s*[時點日]|今天|明天|中午|截止|最晚|期限|月底)/.test(line);
+    const action = /請|務必|記得|交給|交回|繳|報到|報名|回報|回覆|確認|攜帶|集合|填寫|領取|發票|禮物|贊助|獎金/.test(line);
+    const place = /地點|集合處|會議室|櫃台|[一二三四五六七八九\d]+樓|會場/.test(line);
+    candidates.push({line,index,score:Number(date)*4+Number(action)*2+Number(place)});
+  }
+  // A complete lead already carrying three useful facts retains its original priority.
+  const lead = candidates.slice(0,3);
+  const keepLead = lead.length===3 && lead.every((c,i)=>c.index===i && c.score);
+  const selected = keepLead ? lead : candidates.sort((a,b)=>b.score-a.score || a.index-b.index).slice(0,3).sort((a,b)=>a.index-b.index);
+  const contiguous = selected.length===3 && selected.every((c,i)=>c.index===i);
+  const excerpt = selected.map(c=>c.line).join('\n');
+  return contiguous && lines.length>3 && !excerpt.endsWith('…') ? excerpt+'…' : excerpt;
+}
 function shareField(value, fallback, excerpt = false, type = '') {
+  if (type === 'notice' || type === 'event') {
+    if (excerpt) return boardExcerpt(value) || fallback;
+    const title = boardShareText(value).replace(/\s+/g,' ').trim();
+    return boardShareClip(title,180) || fallback;
+  }
   const safe = shareText(value);
   if (!safe) return fallback;
   const check = safe.normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g, '');
@@ -7546,6 +7645,8 @@ function buildShareCard(type, record) {
     details.push(sharePanel([shareRow('日期', date || '日期待確認'),
       shareRow('時間', shareField(record.time, '時間待確認', false, type), 2)]),
       shareRow('地點', shareField(record.place, '請見活動頁', false, type), 2));
+    const excerpt = boardExcerpt(record.desc);
+    if (excerpt) { details.push(shareLine(excerpt,4)); previewSubject = title + '｜' + excerpt.replace(/\n/g,' '); }
     previewAction = '看活動';
     if (date) previewEnd = '（' + date.replace(/（.）$/, '') + '）';
   } else if (type === 'notice') {
@@ -7584,7 +7685,9 @@ function buildShareCard(type, record) {
   }
 
   const prefix = previewAction ? previewAction + '：' : '';
-  const altText = prefix + shareClip(previewSubject || title, 100 - prefix.length - previewEnd.length) + previewEnd;
+  const limit = 100-prefix.length-previewEnd.length, subject = previewSubject || title;
+  const preview = type === 'notice' || type === 'event' ? boardShareClip(subject,limit) || boardShareClip(title,limit) : shareClip(subject,limit);
+  const altText = prefix + preview + previewEnd;
   const header = [{ type: 'text', text: tag, size: 'xs', weight: 'bold', color: style.tagColor || '#FFFFFF', flex: 0 }];
   if (headerNote || style.note) header.push({ type: 'text', text: headerNote || style.note, size: 'xs', color: style.note && !headerNote ? '#BDBDBD' : '#FFFFFF', align: 'end', flex: 1 });
   const action = { type: 'uri', label: button, uri };
