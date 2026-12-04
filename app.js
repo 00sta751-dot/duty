@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 99;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 98;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -360,7 +360,7 @@ function waitForLine(button) {
   liffReady.then(enable, enable);
 }
 // 通行證與後端確認的帳號一次寫入，同一個瀏覽器開兩個分頁也不會讀到錯配的一半。
-let memorySession, switchedWithOutbox = false;
+let memorySession;
 let displayedSession = '';
 const sess = {
   get() {
@@ -412,7 +412,7 @@ function clearDutyStorage(keepSession = false) {
       const storage = type === 'localStorage' ? localStorage : sessionStorage;
       for (let i = storage.length - 1; i >= 0; i--) {
         const key = storage.key(i);
-        if (key?.startsWith('duty') && !key.startsWith(outboxPrefix) && !(keepSession && type === 'localStorage' && key === 'dutySession')) storage.removeItem(key);
+        if (key?.startsWith('duty') && !(keepSession && type === 'localStorage' && key === 'dutySession')) storage.removeItem(key);
       }
     } catch (_) {}
   }
@@ -499,7 +499,6 @@ async function creds() {
   if (DEV) {
     const subject = new URLSearchParams(location.search).get("u") || "U1";
     const saved = sess.get();
-    if (saved?.subject && saved.subject !== subject && outboxRows(saved.subject).length) switchedWithOutbox = true;
     return saved?.subject === subject ? saved : {idToken:"dev:" + subject, subject};
   }
   let saved = sess.get();
@@ -510,7 +509,6 @@ async function creds() {
     if (logoutPhase) throw Error('登出中');
     const subject = !liffInitFailed && liff.isLoggedIn() && liff.getDecodedIDToken?.()?.sub;
     if (subject && subject !== saved?.subject) {
-      if (saved?.subject && outboxRows(saved.subject).length) switchedWithOutbox = true;
       if (saved) sess.set('');
       return { idToken: liff.getIDToken(), subject };
     }
@@ -530,323 +528,6 @@ async function creds() {
 }
 function relogin() { try { liff.logout() } catch (e) { } liff.login({ redirectUri: loginRedirectUri() }) }
 const pendingWrites = new Set();
-// 每次按下都有獨立的本機記錄。同帳號、同一張單的後續修改會連到上一筆收據。
-const deliveryChanged = '另一筆修改已生效。這張單在別的地方改過了，請重新確認';
-const outboxPrefix = 'dutyOutbox97/';
-const knownDeliveries = new Map();
-let outboxOwner = '', gatedDeliveryOwner = '', deliveryTimer, deliveryRun;
-const outboxTab = Math.random().toString(36).slice(2);
-let releaseDeliveryLease;
-const deliveryKey = r => outboxPrefix + encodeURIComponent(r.owner) + '/' + r.op;
-const sameContent = (a,b) => JSON.stringify(a) === JSON.stringify(b);
-function outboxRows(owner) {
-  if (!owner) return [];
-  const prefix = outboxPrefix + encodeURIComponent(owner) + '/';
-  const keys = new Set(knownDeliveries.get(owner) || []);
-  try {
-    if (!knownDeliveries.has(owner)) for (let i=0; i<localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k?.startsWith(prefix)) keys.add(k);
-    }
-    const rows = [];
-    for (const k of keys) {
-      const raw = localStorage.getItem(k);
-      if (!raw) { keys.delete(k); continue }
-      const row = JSON.parse(raw);
-      if (row.owner === owner && deliveryKey(row) === k) rows.push(row);
-    }
-    knownDeliveries.set(owner,keys);
-    return rows.sort((a,b) => a.at-b.at || a.op.localeCompare(b.op));
-  } catch (_) { return [] }
-}
-function saveDelivery(row) {
-  const key = deliveryKey(row);
-  localStorage.setItem(key,JSON.stringify(row));
-  if (!knownDeliveries.has(row.owner)) knownDeliveries.set(row.owner,new Set());
-  knownDeliveries.get(row.owner).add(key);
-}
-function removeDelivery(row) {
-  localStorage.removeItem(deliveryKey(row));
-  knownDeliveries.get(row.owner)?.delete(deliveryKey(row));
-}
-function latestDelivery(kind,id) {
-  if (!id || !outboxOwner || outboxOwner !== confirmedState?.wishScope) return;
-  return outboxRows(outboxOwner).filter(r => !r.error && r.kind === kind && r.payload.id === id).pop();
-}
-function deliveryOwnerMatches(owner,c,gate = false) {
-  if (logoutPhase || savedLogoutPhase() || c.subject !== owner) return false;
-  const saved = sess.get(), live = previewLineSubject();
-  return (!live || live === owner) && (!c.session || (saved?.session === c.session && saved.subject === owner)) &&
-    (gate || (outboxOwner === owner && confirmedState?.wishScope === owner && !tour));
-}
-function mealValue(line) {
-  return line?.quantities.some(Boolean) ? [line.quantities,line.note || '',(line.picks || []).map(copyPortion)] : null;
-}
-function voteValue(choices,size) {
-  return choices?.length ? [[...choices].sort((a,b) => a-b),size || 1] : null;
-}
-function desiredDelivery(row) {
-  return row.kind === 'order' ? mealValue(row.payload) : voteValue(row.payload.choices,row.payload.partySize);
-}
-function currentDelivery(row,x,name) {
-  if (row.kind === 'poll') return voteValue(x.myChoices,x.myPartySize);
-  return mealValue(x.ordered ? x.lines.find(l => l.name === name) : null);
-}
-function enqueueDelivery(v,x,action,payload) {
-  const owner = confirmedState?.wishScope, kind = action === 'submitOrder' ? 'order' : 'poll';
-  if (!owner || owner !== outboxOwner || tour || verificationPending || logoutPhase || savedLogoutPhase()) {
-    toast('請重新讀取本人帳號後再送出'); return;
-  }
-  if (kind === 'order' && payload.name !== me) return;
-  const rows = outboxRows(owner), prev = latestDelivery(kind,x.id);
-  const op = opId(), at = Math.max(Date.now(),(rows.at(-1)?.at || 0)+1);
-  const rev = prev ? prev.rev + 1 : x.delivery?.rev;
-  const row = {owner,op,at,kind,action,payload:{...payload},title:x.title,
-    rev, mark:prev ? null : x.delivery?.mark,
-    before:prev ? desiredDelivery(prev) : currentDelivery({kind},x,me),
-    parent:prev?.op || '', tries:0, next:0,
-    definition:kind === 'poll' ? pollDefinition(x) : x.menuRev || 0};
-  if (prev && sameContent(desiredDelivery(prev),desiredDelivery(row))) return;
-  row.original = kind === 'order' ? (v.cart.cups.map(p => x.items[p.i].name +
-    (portionDescription(x,p,'') ? '・'+portionDescription(x,p,'') : '')).join('\n') || '取消自己的點餐') +
-    (payload.note ? '\n備註：'+payload.note : '') :
-    (payload.choices ? payload.choices.map(i => x.options[i].label).join('、') +
-       (payload.partySize ? '・'+payload.partySize+'位' : '') : '刪除自己的投票：'+(prev?.original || (x.myChoices || []).map(i => x.options[i].label).join('、')));
-  if (kind === 'order') row.draftKey = orderDraftKey(v,me);
-  try { saveDelivery(row) } catch (_) { toast('裝置無法保存待送內容，請保留面板後再試'); return }
-  if (kind === 'order') {
-    // 未確認前保留原版次及內容。後台退版或拒收時，原面板仍可重新核對。
-    store.set(row.draftKey,JSON.stringify({cart:v.cart,serving:null,delivery:op}));
-    delete v.cart; v.draftEdited = false; v.cancelAll = false;
-  } else { v.sel = null; v.pollConfirm = ''; v.partySize = 1 }
-  drawOutboxBanner();
-  // 標示與存檔在點擊事件內完成；網路不阻擋面板操作。
-  drawSheet();
-  return startOutbox();
-}
-function refreshDeliveryForm() {
-  if (view && S && ['order','orderEdit','poll'].includes(view.t)) drawSheet();
-  if (S && tab === 'community') renderCommunity();
-}
-function failGatedOutbox(owner) {
-  gatedDeliveryOwner = owner;
-  for (const row of outboxRows(owner)) if (!row.error) { row.error = '這個帳號已無權限'; saveDelivery(row) }
-}
-function drawOutboxBanner() {
-  const box = $('deliveryBanner');
-  if (!box) return;
-  const owner = outboxOwner || gatedDeliveryOwner;
-  const rows = logoutPhase || savedLogoutPhase() ? [] : outboxRows(owner);
-  box.hidden = !rows.length;
-  box.replaceChildren();
-  const pending = rows.filter(r => !r.error);
-  if (pending.length) {
-    const item = el('div','delivery-row');
-    item.append(el('span','',pending.length === 1 ? pending[0].title+'・傳送中' : pending.length+' 筆傳送中'));
-    box.append(item);
-  }
-  for (const r of rows.filter(r => r.error)) {
-    const item = el('div','delivery-row');
-    item.append(el('span','','你的'+r.title+'沒有送成功：'+r.error));
-    const button = textLink('重新打開',() => {
-      if (outboxOwner === r.owner && S && $('gate').hidden) open({t:'outboxDetail',row:r});
-      else if (gatedDeliveryOwner === r.owner) {
-        const original = el('p','delivery-original',r.original+'\n\n已看過這筆未送出的內容？');
-        const cancel = textLink('取消',drawOutboxBanner);
-        const confirm = textLink('確定',() => {
-          if (gatedDeliveryOwner !== r.owner || logoutPhase || savedLogoutPhase()) return;
-          removeDelivery(r); drawOutboxBanner();
-        });
-        const actions = el('div','btns');
-        actions.append(cancel,confirm);
-        const detail = el('div');
-        detail.append(original,actions);
-        item.replaceChildren(detail);
-        cancel.focus();
-      }
-    });
-    item.append(button); box.append(item);
-  }
-  if (rows.length) document.body.style.setProperty?.('--delivery-height',box.offsetHeight+'px');
-}
-function drawFailedDelivery(sb,v,head) {
-  const r = v.row;
-  if (r.owner !== outboxOwner) return;
-  head(r.title,'沒有送成功：'+r.error);
-  sb.append(el('p','delivery-original',r.original));
-  const x = S[r.kind === 'order' ? 'orders' : 'polls']?.find(x => x.id === r.payload.id);
-  if (x && !x.closed) sb.append(communityButton('回到原單核對',() => {
-    // 保留失敗通知，直到本人明確處理；變更後的菜單或投票題目需本人重新選擇。
-    const next = {t:r.kind,id:x.id};
-    if (r.kind === 'poll' && !x.voted && sameContent(r.definition,pollDefinition(x))) {
-      next.sel = new Set(r.payload.choices || []); next.partySize = r.payload.partySize || 1;
-    } else if (r.kind === 'order' && r.definition === (x.menuRev || 0)) {
-      orderCart(x,next,me);
-      if (!next.draftEdited) {
-        next.cart.cups = orderPortions(x,r.payload); next.cart.note = r.payload.note; next.draftEdited = true; saveOrderDraft(next);
-      }
-    }
-    open(next);
-  }));
-  sb.append(communityButton('已處理，收起提醒',() => { removeDelivery(r); drawOutboxBanner(); close() },'gray'));
-}
-function startOutbox(wake = false) {
-  if (deliveryRun || !outboxOwner || logoutPhase || savedLogoutPhase() || tour) return deliveryRun;
-  const owner = outboxOwner, rows = outboxRows(owner).filter(r => !r.error);
-  if (!rows.length) return;
-  if (wake) for (const r of rows) if (r.next) { r.next = 0; saveDelivery(r) }
-  for (const r of rows) if (r.parent && !rows.some(parent => parent.op === r.parent)) {
-    r.error = '前一筆收據未能核對，請確認目前內容'; saveDelivery(r); drawOutboxBanner();
-  }
-  const ready = rows.find(r => !r.error && !r.parent && r.next <= Date.now());
-  clearTimeout(deliveryTimer);
-  if (!ready) {
-    const due = rows.filter(r => !r.parent).map(r => r.next);
-    if (due.length) deliveryTimer = setTimeout(startOutbox,Math.max(20,Math.min(...due)-Date.now()));
-    return;
-  }
-  // 和現有 api 共用執行順序，背景傳送不鎖住按鈕。下一筆必須等上一筆的收據。
-  const run = requestTail.then(() => lockDelivery(ready));
-  deliveryRun = run;
-  requestTail = run.catch(() => {});
-  return run.catch(() => { if (outboxOwner === owner) toast('裝置未能保存傳送結果，請重新開啟核對') }).finally(() => {
-    deliveryRun = null;
-    if (outboxOwner === owner) { drawOutboxBanner(); refreshDeliveryForm() }
-    deliveryTimer = setTimeout(startOutbox,50);
-  });
-}
-async function lockDelivery(row) {
-  const name = 'rosterDelivery/'+row.owner;
-  async function run(holds) {
-    const fresh = outboxRows(row.owner).find(r => r.op === row.op);
-    if (!fresh || fresh.error || fresh.parent || fresh.next > Date.now() || outboxOwner !== row.owner) return;
-    const key = deliveryKey(row);
-    if (pendingWrites.has(key)) return;
-    pendingWrites.add(key);
-    try { await deliver(fresh,holds) } finally { pendingWrites.delete(key) }
-  }
-  if (typeof navigator !== 'undefined' && navigator.locks?.request)
-    return navigator.locks.request(name,() => run(() => true));
-  // 舊 WebView 用每頁獨立的取號記錄。同時進入的兩頁依票號與頁面識別排序，
-  // 不會因為同時讀到「無人傳送」而都獲得同一把鎖。
-  const prefix = name+'/turn/', key = prefix+outboxTab;
-  function participants() {
-    const list = [];
-    for (let i=0; i<localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k?.startsWith(prefix) && k !== key) {
-        const turn = JSON.parse(localStorage.getItem(k) || 'null');
-        if (turn?.until > Date.now()) list.push(turn);
-      }
-    }
-    return list;
-  }
-  let ticket = 0;
-  const mark = () => localStorage.setItem(key,JSON.stringify({tab:outboxTab,ticket,until:Date.now()+50000}));
-  mark();
-  try {
-    ticket = 1 + participants().reduce((n,p) => Math.max(n,p.ticket),0);
-    mark();
-    if (participants().some(p => !p.ticket || p.ticket < ticket || (p.ticket === ticket && p.tab < outboxTab))) {
-      localStorage.removeItem(key);
-      await new Promise(resolve => setTimeout(resolve,250));
-      return;
-    }
-    releaseDeliveryLease = () => localStorage.removeItem(key);
-    await run(() => {
-      const turn = JSON.parse(localStorage.getItem(key) || 'null');
-      if (!turn || turn.until <= Date.now()) return false;
-      mark(); return true;
-    });
-  } finally { localStorage.removeItem(key); releaseDeliveryLease = null }
-}
-async function deliver(r,holds) {
-  const current = () => outboxOwner === r.owner && !logoutPhase && !savedLogoutPhase() && holds() && !!store.get(deliveryKey(r));
-  if (!current()) return;
-  let reply, reason = '', retry = false;
-  const transport = {...r, checkedOrder:r.kind === 'order', current};
-  async function exchange(action,payload) {
-    reply = null;
-    return request(action,payload,null,(message,again) => {reason=message; retry=again},
-      (_,j) => { reply=j },false,transport);
-  }
-  const item = () => reply?.[r.kind === 'order' ? 'orders' : 'polls']?.find(x => x.id === r.payload.id);
-  function compare(x) {
-    if (!x) return '這張單已被刪除或已無法查看';
-    if (!sameContent(r.definition,r.kind === 'order' ? x.menuRev || 0 : pollDefinition(x))) return '內容已更新，請重新核對';
-    if (reply.me !== (r.payload.name || reply.me)) return '姓名已變更，請重新核對';
-    return '';
-  }
-  function persistResult(success) {
-    const x = item();
-    // 先讓後續草稿取得真實版次，再移除前一筆；中間關頁可安全重核。
-    const rows = outboxRows(r.owner);
-    if (success) {
-      for (const child of rows.filter(c => c.parent === r.op)) {
-        if (child.rev !== x.delivery?.rev || x.delivery.op !== r.op) {
-          child.error = deliveryChanged; saveDelivery(child); continue;
-        }
-        child.parent = ''; child.mark = x.delivery.mark;
-        if (child.kind === 'order') child.payload.beforeRev = x.lines.find(l => l.name === reply.me)?.rev || null;
-        saveDelivery(child);
-      }
-      if (r.draftKey) {
-        let draft;
-        try { draft = JSON.parse(store.get(r.draftKey)) } catch (_) { /* 保留無法辨識的草稿。 */ }
-        if (draft?.delivery === r.op) clearOrderDraft(r.draftKey);
-      }
-      removeDelivery(r);
-    } else if (retry && !r.lastCheck && (++r.tries < 5 || (r.sent && (r.lastCheck = true)))) {
-      r.foreground = true;
-      r.next = Date.now()+Math.min(60000,1000 * 2 ** (r.tries-1));
-      saveDelivery(r);
-    } else {
-      r.error = retry ? '重試用盡，'+reason+'；請核對最後紀錄' : reason;
-      const chain = new Set([r.op]);
-      saveDelivery(r);
-      for (const child of rows) if (chain.has(child.parent)) {
-        chain.add(child.op); child.error = '前一筆沒有確認，請核對後再送'; saveDelivery(child);
-      }
-    }
-    if (reply && !reply.need && reply.wishScope === outboxOwner) apply(reply);
-    drawOutboxBanner(); refreshDeliveryForm();
-    if (success && !latestDelivery(r.kind,r.payload.id)) toast(r.kind === 'order' ?
-      (desiredDelivery(r) ? '已送出點餐' : '已取消點餐') : (desiredDelivery(r) ? '投票已送出' : '已刪除你的投票'));
-  }
-  if (!Number.isSafeInteger(r.rev) || !r.mark) {
-    reason = '缺少這張單的修訂號，請重新開啟後核對'; persistResult(false);
-    return;
-  }
-  // 點餐有後端的版次核對。投票、舊請求補送則每次先讀本人、題目與目前內容。
-  if (r.kind === 'poll' || r.sent || r.tries) {
-    const ok = await exchange('state',{});
-    if (!current()) return;
-    if (!ok) { if (reason) persistResult(false); return }
-    const x = item();
-    reason = compare(x);
-    if (!reason) {
-      const value = currentDelivery(r,x,reply.me);
-      if (r.sent && x.delivery?.op === r.op && x.delivery.rev === r.rev+1 && sameContent(value,desiredDelivery(r))) { persistResult(true); return }
-      if (x.closed) reason = r.kind === 'order' ? '這次點餐已截止' : '這個投票已截止';
-      else if (x.delivery?.rev !== r.rev || x.delivery.mark !== r.mark || !sameContent(value,r.before) || (r.kind === 'order' &&
-          (x.lines.find(l => l.name === reply.me)?.rev || null) !== r.payload.beforeRev)) reason = deliveryChanged;
-    }
-    if (reason) { persistResult(false); return }
-    if (r.lastCheck) { reason = '重試用盡，核對後仍未寫入'; persistResult(false); return }
-  }
-  r.sent = true; saveDelivery(r);
-  // Older deployments cannot locate a form through the guarded envelope.
-  const {id,...fields} = r.payload;
-  const ok = await exchange(r.action,{...fields,delivery:{id,op:r.op,rev:r.rev,mark:r.mark}});
-  if (!current()) return;
-  if (ok) {
-    reason = compare(item());
-    if (!reason && item().delivery?.op === r.op && item().delivery.rev === r.rev+1 && sameContent(currentDelivery(r,item(),reply.me),desiredDelivery(r))) return persistResult(true);
-    reason ||= '回應內容與這次不同，請重新核對';
-  }
-  if (reason) persistResult(false);
-}
-
 let pendingRead;
 const perfKey = 'dutyPerfHistory';
 let firstStateRendered = false;
@@ -1094,9 +775,9 @@ function validReply(j) {
     j.roster && typeof j.roster === 'object' && !Array.isArray(j.roster) &&
     ['reqs','covers','notes','events'].every(key => Array.isArray(j[key]));
 }
-async function request(action, extra, edit, onFailure, onSuccess, afterLogin = false, delivery = null) {
+async function request(action, extra, edit, onFailure, onSuccess, afterLogin = false) {
   const originalExtra = extra;
-  const openingShare = !delivery && action === 'state' && !!pendingShare;
+  const openingShare = action === 'state' && !!pendingShare;
   if (verificationPending && action !== 'state') {
     if (edit) { pendingQuick.delete(edit); projectQuick() }
     if (onFailure) onFailure('班表待核對，請先重新讀取。', false);
@@ -1105,15 +786,6 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
   let tmo, perfSample;
   try {
     const c = await creds();
-    if (delivery && !deliveryOwnerMatches(delivery.owner,c)) {
-      if (!logoutPhase && !savedLogoutPhase() && outboxOwner === delivery.owner) {
-        outboxOwner = ''; drawOutboxBanner();
-        toast('原帳號還有未送出的單，請用原帳號開啟查看');
-        setTimeout(() => api('state'),0);
-      }
-      return false;
-    }
-    if (delivery && !delivery.current()) return false;
     // 測試模式用網址身分，會略過不相符的本機通行證。正式 LINE 首登必須仍無通行證。
     const ignoredDevSession = openingShare && DEV && !c.session ? sess.get()?.session : undefined;
     if (logoutPhase || (openingShare && !sameSharedReader(c, ignoredDevSession))) return false;
@@ -1140,15 +812,14 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     const scope = (afterLogin && c.session ? c.subject : null) || confirmedState?.wishScope ||
       (action === 'state' ? c.receiptScope : undefined);
     const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const shared = delivery ? {type:delivery.kind,id:delivery.payload.id} : sharedRequestTarget();
+    const shared = sharedRequestTarget();
     extra = {...extra, storeOpsProtocol:1, orderIdentityProtocol:1, shiftIdentityProtocol:1, boardDeleteProtocol:1, memberIdentityProtocol:1, eventCategoryProtocol:1, swapPairProtocol:1, orderOptionProtocol:1, orderWorkflowProtocol:1};
-    if (action === 'state' || /(?:Order|Poll)$/.test(action)) extra.deliveryProtocol = 1;
     extra.shiftHistoryProtocol = 1;
     extra.rosterWire = 1;
     extra.wishProtocol = 1;
     if (['state','accept','take','claimShift'].includes(action) || shared?.type === 'result') extra.shiftResultProtocol = 1;
     if (afterLogin && c.session && c.subject) extra.wishScope = c.subject;
-    if ((edit?.checkedOrder || delivery?.checkedOrder) && (action === 'submitOrder' || action === 'proxyOrder')) {
+    if (edit?.checkedOrder && (action === 'submitOrder' || action === 'proxyOrder')) {
       extra.checkedOrder = {quantities:extra.quantities};
       delete extra.quantities;
     }
@@ -1163,7 +834,6 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
       delete extra.menuRev;
       delete extra.beforeRev;
     }
-    if (extra.delivery) delete extra.id;
     const auth = c.session ? { session: c.session } : { idToken: c.idToken };
     const timeout = new Promise((_, reject) => {
       tmo = setTimeout(() => {
@@ -1173,26 +843,17 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     });
     const startMs = Date.now();
     const receipts = wishReceiptRows(scope);
-    const body = JSON.stringify(Object.assign({action, wishScope:scope, tokens:receipts.map(wishReceiptValue)}, auth, extra, shared ? {shared} : {}));
-    const options = {signal:ctl?.signal, method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body};
-    // keepalive 上限是同一瀏覽器共用的 64 KiB，以實際 UTF-8 位元組計算。
-    if (delivery && !read && !delivery.foreground && typeof Request !== 'undefined' &&
-        'keepalive' in Request.prototype && new TextEncoder().encode(body).length <= 60000) options.keepalive = true;
-    const response = fetch(CFG.api, options)
+    const response = fetch(CFG.api, { signal: ctl?.signal, method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, wishScope: scope, tokens: receipts.map(wishReceiptValue) }, auth, extra, shared ? { shared } : {})) })
       .then(async res => {
         const reply = unpackRosterWire(await res.json());
         if (!validReply(reply) || (res.ok === false && !reply.error)) throw Error();
         return reply;
       });
     const j = await Promise.race([response, timeout]);
-    if (delivery && (!deliveryOwnerMatches(delivery.owner,c) || !delivery.current())) return false;
     if (logoutPhase || (openingShare && !sameSharedReader(c, ignoredDevSession, j))) return false;
     if (openingShare) {
       $('gl').replaceChildren();
       $('gl').hidden = true;
-    }
-    if (!delivery && action === 'state' && j.need && c.subject && deliveryOwnerMatches(c.subject,c,true)) {
-      failGatedOutbox(c.subject);
     }
     if (action === 'state') markBoot('stateResponse');
     const timing = j.timing;
@@ -1204,23 +865,6 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
       phases:perfPhases(timing?.phases),
       cacheHit:typeof timing?.cacheHit === 'boolean' ? timing.cacheHit : null};
     delete j.timing;
-    if (delivery) {
-      if (j.need || j.error === 'LOGIN' || j.retryAfterLogin) {
-        onFailure(j.need ? '這個帳號已無權限' : '登入已變更，請重新登入後核對', false);
-        return false;
-      }
-      if (j.error || j.readOnly || j.confirmed === false) {
-        const reason = j.error === '這張單在別的地方改過了，請重新確認' ? deliveryChanged : readerMessage(j.error, '系統忙線，請再試一次');
-        if (j.detail?.current) setTimeout(() => api('state'),0);
-        onFailure(reason, !!(j.readOnly || j.confirmed === false || /忙線|系統忙/.test(reason)));
-        return false;
-      }
-      if (j.wishScope !== delivery.owner) {
-        onFailure('回條的帳號無法核對，請用原帳號重新開啟',false); return false;
-      }
-      onSuccess(null,j);
-      return true;
-    }
     if (j.error && j.error !== 'LOGIN') j.error = readerMessage(j.error, '系統忙線，請再試一次');
     const readableDetail = typeof j.detail === 'string' && !/^\s*[\[{]/.test(j.detail) ? readerMessage(j.detail, '') : '';
     if (j.session) sess.set(j.session, j.wishScope || c.subject || '');
@@ -1290,10 +934,6 @@ async function request(action, extra, edit, onFailure, onSuccess, afterLogin = f
     if (onSuccess) onSuccess(createdId, j);
     return true;
   } catch (e) {
-    if (delivery) {
-      onFailure(e?.name === 'AbortError' ? '等太久沒有回應' : '連線失敗', true);
-      return false;
-    }
     if (logoutPhase || (openingShare && observeSharedLogout())) return false;
     if (e?.message === '登入畫面未開啟') {
       if (edit) { pendingQuick.delete(edit); projectQuick() }
@@ -1623,7 +1263,6 @@ function clearMemberState() {
   calendarEditor = null;
   dayPanel.reset();
   expandedStore.clear(); boardMonth = ''; linkedShiftKey = null;
-  outboxOwner = ''; gatedDeliveryOwner = ''; drawOutboxBanner();
   S = confirmedState = null; me = ''; ym = ''; selDay = ''; highlightedHoliday = holidayCardSignature = ''; rosterRetry = batchResult = null;
   pendingQuick.clear(); quickIssues.clear();
   close(); wipePrivate();
@@ -1664,22 +1303,7 @@ function apply(j, fromCache = false) {
     calendarEditor = null;
     if ($("toast").classList.contains("actionable")) toast("");
   }
-  const oldOwner = confirmedState?.wishScope;
-  if (!identityChanged && j.wishScope && oldOwner === j.wishScope) {
-    for (const group of ['orders','polls']) for (const x of j[group] || []) {
-      const previous = confirmedState[group]?.find(old=>old.id === x.id);
-      if (!x.delivery && previous?.delivery) x.delivery = previous.delivery;
-      if (x.manage && !x.proxyDelivery && previous?.proxyDelivery) x.proxyDelivery = previous.proxyDelivery;
-    }
-  }
-  const switchPending = identityChanged && oldOwner && outboxRows(oldOwner).length;
-  const gateOwner = j.need && gatedDeliveryOwner;
   if (identityChanged) clearMemberState();
-  if (gateOwner) { gatedDeliveryOwner = gateOwner; drawOutboxBanner() }
-  if (!fromCache && (ss.get('dutyOutboxSwitchNotice') || ((switchPending || switchedWithOutbox) && !j.need))) {
-    ss.remove('dutyOutboxSwitchNotice');
-    switchedWithOutbox = false; toast('原帳號還有未送出的單，請用原帳號開啟查看');
-  }
   if (identityChanged || !j.editor) rosterRetry = batchResult = null;
   if (!identityChanged && (lostAccess || storeSheetClosed)) {
     S = null; close(); wipePrivate();
@@ -1723,12 +1347,7 @@ function apply(j, fromCache = false) {
   }
   if (!followSharedLink()) render(fromCache);
   if (released) toast('你原本的 ' + full(released.k) + ' 已開放認領');
-  if (!fromCache) {
-    gatedDeliveryOwner = ''; outboxOwner = j.wishScope || '';
-    drawOutboxBanner();
-    startOutbox();
-    scheduleTour();
-  }
+  if (!fromCache) scheduleTour();
 }
 
 /* ---------- 畫面 ---------- */
@@ -3616,10 +3235,8 @@ function renderSheetBody() {
   sheet.classList.toggle("roster-sheet", rosterSheet || monthSheet || ['dayReminders', 'holidays', 'holidayEdit', 'shareDays', 'sharedDays'].includes(v.t));
   sb.classList.toggle("dock-body", ['addPoll', 'addOrder', 'order', 'shareDays'].includes(v.t));
   if (v.t === 'storePrompt') { drawStoreSheet(sb,v,head); return }
-  if (v.t === 'outboxDetail') { drawFailedDelivery(sb, v, head); return }
   if (v.t === 'logout') {
-    head('要登出這台裝置嗎', outboxRows(outboxOwner).length ?
-      '你還有未送出的單。登出會暫停傳送，請再用同一帳號開啟查看。' : '登出後，這台裝置儲存的班表會一起清除。');
+    head('要登出這台裝置嗎', '登出後，這台裝置儲存的班表會一起清除。');
     const actions = el('div', 'btns');
     actions.append(communityButton('取消', close, 'gray'), communityButton('確認登出', logoutDevice));
     sb.append(actions);
@@ -5818,7 +5435,6 @@ function communityCard({ x, t, done }) {
     status = line ? '你點了 ' + line.quantities.reduce((sum, q) => sum + q, 0) + ' ' + orderUnit(x) : '你已點餐';
   } else if (x.closed) status = poll ? '你沒有投票' : '你沒有點餐';
 
-  if (latestDelivery(t,x.id)) status = '傳送中';
   const foot = el('div', 'ccard-foot');
   const state = el('span', 'ccard-state ' + (done ? 'done' : x.closed ? '' : 'go'), status);
   const participants = el('span', 'ccard-meta', poll ? x.voters + ' 人已投' : x.lines.length + ' 人已點');
@@ -6752,13 +6368,7 @@ async function copyPollResults(x) {
   try { await navigator.clipboard.writeText(text); toast('已複製投票結果') }
   catch (e) { open({t:'copyOrder', title:'投票結果', text, pollResult:true}) }
 }
-function sendPollVote(v, x, action, payload) {
-  if (view !== v) return;
-  if (!x || x.closed) return;
-  if (!confirmedState.wishScope || (!x.delivery && confirmedState.orderWorkflowProtocol !== 1)) return sendLegacyPollVote(v,action,payload);
-  return enqueueDelivery(v, x, action, payload);
-}
-async function sendLegacyPollVote(v, action, payload) {
+async function sendPollVote(v, action, payload) {
   if (view !== v || v.sending) return;
   v.sending = true;
   v.pollConfirm = '';
@@ -6799,7 +6409,7 @@ function pollFooter(footer, v, x, selected, mine) {
     const cancel = communityButton(leave ? '繼續填寫' : '保留投票', () => { v.pollConfirm = ''; v.afterLeave = null; drawSheet() }, 'gray');
     const confirm = communityButton(leave ? '離開' : '確定刪除', () => {
       if (view !== v || !v.pollConfirm || v.sending) return;
-      if (!leave) return sendPollVote(v, x, 'unvotePoll', {id:x.id});
+      if (!leave) return sendPollVote(v, 'unvotePoll', {id:x.id});
       const next = v.afterLeave;
       v.sel = null; v.pollConfirm = ''; v.afterLeave = null; return next();
     });
@@ -6808,20 +6418,18 @@ function pollFooter(footer, v, x, selected, mine) {
   }
   const choices = [...selected].sort((a,b) => a-b);
   footer.classList.toggle('long-choice', !x.multi && choices.length > 0 && Array.from(x.options[choices[0]].label).length > 20);
-  const queued = latestDelivery('poll',x.id);
-  if (queued) status.textContent = '傳送中';
-  else if (v.sending) status.textContent = '處理中…';
+  if (v.sending) status.textContent = '處理中…';
   else if (x.voted) status.textContent = x.multi ? '已送出：' + choices.length + ' 項' : '已送出：' + mine +
     (x.options[choices[0]]?.countPeople ? '・' + x.myPartySize + '位' : '');
   else if (!choices.length) status.textContent = '還沒投';
   else status.textContent = x.multi ? '已選 ' + choices.length + ' 項，尚未送出' : '已選「' + x.options[choices[0]].label + '」尚未送出';
-  const submit = communityButton(queued && x.voted ? '傳送中' : v.sending ? '處理中…' : x.voted ? '已送出' : '送出投票', () => {
+  const submit = communityButton(v.sending ? '處理中…' : x.voted ? '已送出' : '送出投票', () => {
     if (submit.disabled) return;
     const before = pollDefinition(x);
     const payload = {id:x.id, choices, beforeTitle:before.title, beforeOptions:before.options,
       beforeCountOptions:before.countOptions, pollVoteProtocol:1};
     if (x.options[choices[0]].countPeople) payload.partySize = v.partySize;
-    return sendPollVote(v, x, 'votePoll', payload);
+    return sendPollVote(v, 'votePoll', payload);
   }, 'obar-btn queue-submit');
   submit.disabled = v.sending || x.voted || !choices.length;
   footer.append(submit);
@@ -6848,12 +6456,6 @@ function drawPollDetail(parent, footer, v, x) {
     toast('投票已更新，請重新選擇');
   }
   v.optionVersion = version;
-  const recorded = x.myChoices || [];
-  const pending = latestDelivery('poll', x.id);
-  if (pending && !x.closed) {
-    const choices = pending.payload.choices || [];
-    x = {...x, voted:!!choices.length, myChoices:choices, myPartySize:pending.payload.partySize || 1};
-  }
   const confirmed = x.myChoices || [];
   if (x.closed || x.voted) { v.sel = null; v.partySize = 1; if (x.closed || v.pollConfirm === 'leave') { v.pollConfirm = ''; v.afterLeave = null } }
   else if (v.pollConfirm === 'remove') v.pollConfirm = '';
@@ -6870,7 +6472,7 @@ function drawPollDetail(parent, footer, v, x) {
     button.disabled = x.closed || x.voted || !!v.sending || !!v.pollConfirm;
     button.setAttribute('aria-pressed', String(on));
     button.setAttribute('aria-label', option.label);
-    button.setAttribute('aria-description', option.count + ' 票，' + option.percent + '%' + (recorded.includes(i) ? '，你投的選項' : ''));
+    button.setAttribute('aria-description', option.count + ' 票，' + option.percent + '%' + (confirmed.includes(i) ? '，你投的選項' : ''));
     const track = el('span', 'popt-track'), fill = el('i', 'popt-fill');
     fill.style.width = option.percent + '%'; track.append(fill);
     const num = el('span', 'popt-num');
@@ -6991,12 +6593,11 @@ function saveOrderDraft(v) {
   store.set(key,JSON.stringify({cart:v.cart,serving:v.serving || null}));
   if (v.proxy) store.set(orderDraftKey(v,null),v.cart.target);
 }
-function restoreOrderDraft(v,target,queued) {
+function restoreOrderDraft(v,target) {
   const key = orderDraftKey(v,target);
   if (!key) return;
   try {
     const saved = JSON.parse(store.get(key));
-    if (queued && saved?.delivery === queued.op) return;
     if (saved?.cart?.target === target && Array.isArray(saved.cart.cups)) {
       v.cart = saved.cart; v.draftEdited = true;
       if (saved.serving) v.serving = saved.serving;
@@ -7004,20 +6605,16 @@ function restoreOrderDraft(v,target,queued) {
   } catch (_) {}
 }
 function orderCart(x, v, target) {
-  const queued = !v.proxy && latestDelivery('order',x.id);
-  const line = queued ? (queued.payload.quantities.some(Boolean) ? queued.payload : null) : x.lines.find(line => line.name === target);
-  if (!v.cart && (!x.closed || v.proxy)) restoreOrderDraft(v,target,queued);
+  const line = x.lines.find(line => line.name === target);
+  if (!v.cart && (!x.closed || v.proxy)) restoreOrderDraft(v,target);
   const cups = orderPortions(x, line), note = line?.note || '';
   const base = JSON.stringify([cups, note, x.menuRev || 0]);
-  const beforeRev = queued ? 'local/' + queued.op : line?.rev || null;
+  const beforeRev = line?.rev || null;
   const workflow = S.orderWorkflowProtocol === 1, checked = S.orderIdentityChecked === true;
   const stamp = v.proxy ? x.proxyStamps?.[target] : undefined;
   const context = JSON.stringify([me,S.wishScope,stamp,workflow,checked,x.items.map(i => [i.name,!!i.soldOut]),x.groups || []]);
-  const delivery = v.proxy ? x.proxyDelivery?.[target] : x.delivery;
-  const current = {target, cups, note, base, delivery, rev:x.menuRev || 0, beforeRev, stamp, context, workflow, checked};
-  // 本機上一筆取得收據時，只替相同內容的後續草稿接上真實版次。
-  if (!queued && v.cart?.beforeRev?.startsWith('local/') && v.cart.base === base && v.cart.context === context) v.cart.beforeRev = beforeRev;
-  const stale = !!v.cart && ((!queued && delivery && v.cart.delivery?.rev !== delivery.rev) || base !== v.cart.base || beforeRev !== v.cart.beforeRev || context !== v.cart.context);
+  const current = {target, cups, note, base, rev:x.menuRev || 0, beforeRev, stamp, context, workflow, checked};
+  const stale = !!v.cart && (base !== v.cart.base || beforeRev !== v.cart.beforeRev || context !== v.cart.context);
   if (!v.cart || v.cart.target !== target || (stale && !v.draftEdited && !v.serving)) {
     v.cart = current;
   }
@@ -7371,11 +6968,6 @@ function drawCommunity(sb, v, head) {
     if (orderOptionsOn(x) || cart.cups.some(p => p.note)) payload.picks = cart.cups.map(copyPortion);
     if (cart.workflow) { payload.menuRev = cart.rev; payload.beforeRev = cart.beforeRev }
     if (proxy && cart.stamp) payload.proxyStamp = cart.stamp;
-    if (proxy && cart.workflow && confirmedState?.wishScope && !cart.delivery) {
-      toast('缺少代點修訂號，請重新讀取原單後核對'); api('state'); return;
-    }
-    if (proxy && cart.delivery) payload.delivery = {...cart.delivery,id:x.id,op:opId()};
-    if (!proxy && cart.workflow && confirmedState?.wishScope) return enqueueDelivery(v,x,'submitOrder',payload);
     const ok = await quick(proxy ? 'proxyOrder' : 'submitOrder', payload,
       cart.cups.length ? proxy ? '已幫 ' + target + ' 送出點餐' : '已送出點餐' : '已取消點餐', cart.workflow || cart.checked);
     if (ok && proxy && view === v && v.name === target) { open({t:'order',id:x.id}); return }
@@ -7403,9 +6995,8 @@ function drawCommunity(sb, v, head) {
     status.setAttribute('aria-live','polite');
     function sync() {
       const changed = cartChanged(cart);
-      const queued = !proxy && latestDelivery('order',x.id);
-      status.textContent = queued ? (changed ? '傳送中・有改動未送出' : '傳送中') : pending ? '處理中' : stale ? '請重新核對' : ordered ? changed ? '有改動未送出' : '已送出 ' + cart.cups.length + ' ' + orderUnit(x) : '還沒送出';
-      submit.textContent = queued && !changed ? '傳送中' : pending ? '處理中' : ordered ? changed ? '送出修改' : '已送出' : '送出點餐';
+      status.textContent = pending ? '處理中' : stale ? '請重新核對' : ordered ? changed ? '有改動未送出' : '已送出 ' + cart.cups.length + ' ' + orderUnit(x) : '還沒送出';
+      submit.textContent = pending ? '處理中' : ordered ? changed ? '送出修改' : '已送出' : '送出點餐';
       submit.disabled = !editable || !changed || (!ordered && !cart.cups.length);
       footer.classList.toggle('idle',submit.disabled);
     }
@@ -7500,7 +7091,7 @@ function close() {
   resetSheetDrag();
   const pending = view && [...writing].some(job => job.view === view && !job.received);
   if (!pending && confirmPollDeparture(close)) return;
-  if (pending || (view && latestDelivery(view.t,view.id))) toast('還在送出，結果會在首頁顯示');
+  if (pending) toast('還在送出，結果會在首頁顯示');
   if (S && view?.serving) { sheet.style.transform = ''; requestLeaveServing(view); return }
   const swapId = view?.confirmDecline && view.id;
   const communityOrigin = S && tab === 'community' && view && (
@@ -8873,24 +8464,13 @@ document.addEventListener('keydown', event => {
       }
       document.body.classList.remove('account-suspended');
     }
-    window.addEventListener?.('online', () => { if (outboxOwner) startOutbox(true); else if (!logoutPhase && !busy) api('state') });
     window.addEventListener?.('storage', e => {
-      if (e.key?.startsWith(outboxPrefix)) {
-        knownDeliveries.clear();
-        if (outboxOwner) { drawOutboxBanner(); refreshDeliveryForm(); startOutbox() }
-      }
-      if (e.key === 'dutySession' && outboxOwner && sess.get()?.subject !== outboxOwner && outboxRows(outboxOwner).length) {
-        // Account restoration can replace this document in the same event.
-        if (e.newValue && displayedSession) ss.set('dutyOutboxSwitchNotice','1');
-        else toast('原帳號還有未送出的單，請用原帳號開啟查看');
-      }
       if ((e.key === logoutFlag && e.newValue) || (e.key === 'dutySession' && e.newValue && (displayedSession || logoutPhase || signInHint))) checkRestoredAccount();
     });
     window.addEventListener?.('pagehide', () => {
-      releaseDeliveryLease?.();
       if (!DEV) document.body.classList.add('account-suspended');
     });
-    window.addEventListener?.('pageshow', e => { if (e.persisted) { knownDeliveries.clear(); checkRestoredAccount(); drawOutboxBanner(); startOutbox() } });
+    window.addEventListener?.('pageshow', e => { if (e.persisted) checkRestoredAccount() });
     window.addEventListener?.('popstate', checkRestoredAccount);
     if (logoutPhase) {
       const params = new URLSearchParams(location.search);
