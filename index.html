@@ -5,6 +5,9 @@
 <meta name="theme-color" content="#ffffff">
 <meta name="color-scheme" content="light">
 <title>農十六美家｜值班表</title>
+<link rel="preconnect" href="https://script.google.com" crossorigin>
+<link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+<link rel="preload" as="script" href="app.js?v=101">
 <link rel="preload" as="script" href="https://static.line-scdn.net/liff/edge/2/sdk.js">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='5' width='26' height='24' rx='6' fill='%23007aff'/%3E%3Cpath d='M8 12h16M11 3v6m10-6v6' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
 <meta name="description" content="看班表、換班、查公布欄，都在這裡。">
@@ -1780,7 +1783,12 @@ body.account-locked>:not(#gate),body.account-suspended>*{visibility:hidden!impor
     <div class="tour-actions"><button type="button" id="tourSkip">先跳過</button><button type="button" id="tourBack">上一步</button><button type="button" id="tourNext">下一步</button></div>
   </div>
 </div>
-<script src="config.js?v=100"></script>
-<template id="rosterParser"><script src="parse.js?v=100"></script></template>
-<script src="app.js?v=100"></script>
+<script id="duty-config">
+window.DUTY_CONFIG = {
+  liffId: "2012855278-yWWF3vR6",
+  api: "https://script.google.com/macros/s/AKfycbzuV5UbhsPPzFXiqF1mVVkX4Y1_NHmCJ9G8cf1Kt1tMgWRA2AjoeqDoxrRiI00QzCdC/exec"
+};
+</script>
+<template id="rosterParser"><script src="parse.js?v=101"></script></template>
+<script src="app.js?v=101"></script>
 </body></html>

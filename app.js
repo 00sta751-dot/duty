@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 100;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 101;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -8918,7 +8918,14 @@ document.addEventListener('keydown', event => {
       }
       document.body.classList.remove('account-suspended');
     }
-    window.addEventListener?.('online', () => { if (outboxOwner) startOutbox(true); else if (!logoutPhase && !busy) api('state') });
+    let ready, wasOffline = window.navigator?.onLine === false;
+    async function readState() { ready = await api("state") }
+    window.addEventListener?.('offline', () => { wasOffline = true });
+    window.addEventListener?.('online', () => {
+      if (outboxOwner) startOutbox(true);
+      else if (ready !== undefined && (wasOffline || !ready) && !logoutPhase && !busy) readState();
+      wasOffline = false;
+    });
     window.addEventListener?.('storage', e => {
       if (e.key?.startsWith(outboxPrefix)) {
         knownDeliveries.clear();
@@ -8945,6 +8952,15 @@ document.addEventListener('keydown', event => {
       ss.remove('dutyLoginRequested');
     }
     if (signInHint) { showSignedOut(); return }
+    const startedHidden = document.hidden;
+    let wasHidden = startedHidden, visits = startedHidden ? 0 : 1;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { wasHidden = true; return }
+      if (wasHidden) visits++;
+      const returned = wasHidden && visits > 1;
+      wasHidden = false;
+      if (ready !== undefined && (returned || !ready)) refreshVisible(true);
+    });
     checkVersion();
     if (!liffReady) initializeLine();
     const cached = readPublicCache();
@@ -8968,23 +8984,24 @@ document.addEventListener('keydown', event => {
     }
     $("gp").textContent = sess.get() ? "正在讀取班表…" : "正在連接 LINE…";
     if (pendingShare) previewPublicShare(cached, openingSession);
-    const ready = await api("state");
+    await readState();
     if (!ready && S && document.body.classList.contains("stale")) {
       $("sub").textContent = "目前顯示上次的班表。連線後請重新整理。";
     }
     if (!ready && !S && cached && $("gt").textContent === "連線失敗") {
       $("gp").textContent = "上次讀取是 " + new Date(cached.now).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" }) + "。網路恢復後，請再試一次。";
     }
-    const refreshVisible = (retryGate) => {
+    function refreshVisible(retryGate) {
       if (document.hidden || tour || logoutPhase) return;
       if (S && calendarAsOf !== todayStr()) render();
       if (view && view.refreshDeadline) view.refreshDeadline();
       if (!busy && (S || retryGate || waitingForApproval)) {
         if (!view) checkVersion();
-        api("state");
+        readState();
       }
-    };
-    document.addEventListener("visibilitychange", () => refreshVisible(true));
+    }
+    // 首讀期間已切回前景，待該筆結束再刷新；首次顯示只在首讀失敗時補讀。
+    if (visits > 1 || (startedHidden && visits === 1 && !ready)) refreshVisible(true);
     setInterval(refreshVisible, 60000);
   } catch (e) { retryGate("打不開", "請重新讀取班表。") }
 })();
