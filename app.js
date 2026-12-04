@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 97;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 98;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -7208,7 +7208,7 @@ const resetSheetDrag = (() => {
 /* ---------- 分享到 LINE ---------- */
 // 自由輸入欄也可能夾帶聯絡資料。遇到這類內容就只在登入後的詳細頁顯示。
 function shareText(value, fallback = '') {
-  if (typeof value !== 'string' || !value.trim()) return fallback;
+  if (typeof value !== 'string' || value.length > 4096 || !value.trim()) return fallback;
   const check = value.normalize('NFKC');
   const privateText = /(?:客戶|屋主|買方|賣方|租客|房東|身[分份]證|住址|門牌|帳密|密碼|金鑰|電話|手機號碼|聯絡人)|(?:line\s*(?:id|帳號|[:=@])|(?:token|session|cookie|api[-_ ]?key|password)\s*[:=]|bearer\s+)|https?:\/\/|www\.|@[\w.-]+|\b[A-Z][12]\d{8}\b|[a-z\d_+/.=-]{28,}/i;
   const phone = /(?:\+?886[\s().-]*[2-9]|0[\s().-]*[2-9])(?:[\s().-]*\d){6,9}|\b\d{3,4}[- ]\d{4}\b/;
@@ -7242,7 +7242,7 @@ function shareClip(text, limit) {
 }
 
 const shareAmount = new RegExp([
-  /(?:(加價|單價|售價|價格|價錢|加收|加|換購價?)\s*[:：]?\s*)?/.source,
+  /(?:(加價|單價|售價|價格|價錢|加收|加|換購價?)(?:\s*[:：])?\s*)?/.source,
   /([+＋]\s*)?/.source,
   /((?:NTD|NT(?:\s*[$＄])?|TWD|USD|HKD|RMB|新[臺台]幣|[$＄¥￥€£])\s*)?/.source,
   /(?:(?:[0-9０-９]{1,3}(?:[,，][0-9０-９]{3})+(?![0-9０-９])|[0-9０-９]+)(?:[.．][0-9０-９]+)?|[〇零一二兩三四五六七八九十百千萬]+)/.source,
@@ -7266,7 +7266,7 @@ function shareHasPrice(text) {
   const payment = /(?:收現|收費|報名費|車資|獎金|訂金|押金|現金|付現|付款|實收|補貼|補助|折抵)\D{0,8}[\d零一二兩三四五六七八九十百千萬壹貳參肆伍陸柒捌玖拾佰仟]/;
   if (money.test(text) || payment.test(text) || /\d\s*\/\s*[份杯碗盒客人位]|\d\s*塊(?:含|起|整|就|左右)/.test(text)) return true;
   // 「每份 120 附湯」的數字後面可以接任意備註；另辨認日期、時間和明確的數量單位。
-  const quoted = /(?:[每一][份杯碗盒客人位]|便當|套餐|午餐|餐點|咖啡|紅茶|飲料)\s*(?:收|付|約|只要|要價)?\s*:?\s*(?:\d+(?:[.,]\d+)*|[零一二兩三四五六七八九]*[十百千萬][零一二兩三四五六七八九十百千萬]*)/g;
+  const quoted = /(?:[每一][份杯碗盒客人位]|便當|套餐|午餐|餐點|咖啡|紅茶|飲料)(?:\s*(?:收|付|約|只要|要價))?(?:\s*:)?\s*(?:\d+(?:[.,]\d+)*|[零一二兩三四五六七八九]*[十百千萬][零一二兩三四五六七八九十百千萬]*)/g;
   const quantityOrTime = /^\s*(?:[份杯碗盒票個人種道顆張組樓號點時刻分秒年月日週天]|[/:.-]\d)/;
   for (const match of text.matchAll(quoted)) {
     if (!quantityOrTime.test(text.slice(match.index + match[0].length))) return true;
@@ -7279,59 +7279,36 @@ function shareHasPrice(text) {
 const boardRoadAddress = /(?:[\p{Script=Han}]{2,4}[市縣])?(?:[\p{Script=Han}]{1,5}[鄉鎮市區])?(?:[\p{Script=Han}]{1,5}[里村])?[\p{Script=Han}一二三四五六七八九十0-9]{1,9}(?:路|街|大道)(?:[一二三四五六七八九十0-9]+段)?(?:\d+巷)?(?:\d+弄)?[0-9一二三四五六七八九十百]+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+[樓F](?:之\d+)?)?/giu;
 const boardVillageAddress = /[\p{Script=Han}]{2,4}[市縣][\p{Script=Han}]{1,5}[鄉鎮市區][\p{Script=Han}]{1,5}[村里](?:[0-9一二三四五六七八九十]+鄰)?[\p{Script=Han}]{0,8}\d+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+樓(?:之\d+)?)?/gu;
 const boardInvisible = /[\p{Cf}\u034F\uFE00-\uFE0F]/gu;
-const boardCredential = /帳密|帳號|賬密|账密|密[碼码]|口令|金鑰|密鑰|權杖|令牌|驗證碼|验证码|token|session|cookie|api[-_]?key|passw(?:or)?d|passcode|secret|bearer/i;
-function boardCheckLine(raw) {
-  return raw.normalize('NFKC').replace(boardInvisible,'').replace(/\s+/gu,'');
-}
-function boardHasCredential(value) {
-  const check = boardCheckLine(value).replace(/[\p{P}\p{S}]/gu,'').replace(/ㄇㄧ[ˋˊˇ˙]?ㄇㄚ[ˇˊˋ˙]?/gu,'密碼');
-  return boardCredential.test(check);
-}
-const boardClientRole = /客戶|屋主|買方|賣方|租客|房東|聯絡人/;
-const boardClientOccurrences = new RegExp(boardClientRole.source,'g');
-const boardClientSubject = new RegExp('(?:'+boardClientRole.source+')(?:[與及和或、](?:'+boardClientRole.source+'))*');
-function boardPrivateClientLine(raw) {
-  const line = boardCheckLine(raw);
-  const subject = boardClientSubject.exec(line);
-  if (!subject) return false;
-  const before = line.slice(0,subject.index), after = line.slice(subject.index+subject[0].length);
-  // 冒號／表格與人名串列不能因角色後面有動詞而放行。網址沿用原遮蔽。
-  const visible = boardShareText(raw).normalize('NFKC');
-  if (/[:=]\s*\S|[|\t]/u.test(visible) || /\p{Script=Han}{2,4}、\p{Script=Han}{2}/u.test(line) ||
-      /\p{Script=Han}(?:先生|小姐|太太|[RS](?![a-z]))/iu.test(line)) return true;
-  if (!after && /^(?:(?:早班|晚班|同事)?(?:請)?(?:留意|確認|回覆|回報)[。！？!])+$/.test(before)) return false;
-  if (!/^(?:(?:敬?請)?(?:通知|轉知|提醒|邀請|聯繫)|請|本週|下週)?$/.test(before)) return true;
-  if (!after) return !before; // 獨立的角色欄名可指向之後任一列。
-  if (/^(?:服務|協助|注意事項)$/.test(after)) return false;
-  // 用已遮連結的文字檢查整個動作句，避免「請確認」後面緊接姓名。
-  const publicLine = boardCheckLine(visible);
-  const action = publicLine.slice(subject.index+subject[0].length).replace(/^(?:請|均可|皆可|均須|皆須)/,'')
-    .replace(/^(?:於)?(?:\d{1,2}[/月]\d{1,2}日?|[週周][一二三四五六日天])(?:以前|前)?/,'');
-  const verb = /^(?:確認|回覆|回報|參加|報名|填寫?|核對|攜帶|出席|簽到|集合|準備|處理|協助(?:回覆|回報|確認)|準時(?:出席|參加))/.exec(action);
-  if (!verb || /[:=]$/.test(line)) return true;
-  const rest = action.slice(verb[0].length);
-  return !/^(?:時間|日期|地點|進度|人數|是否|出席|參加|活動|說明會|座談會|會議|表單|資料|清單|證件|行程|完成|以前|前|[週周][一二三四五六日天]|\d{1,2}[/月]\d{1,2}日?|[.。!！?？,，…])*$/.test(rest);
-}
-function boardWithholdsText(value) {
-  if (boardHasCredential(value)) return true;
-  const compact = boardCheckLine(value);
-  if (!boardClientRole.test(compact.replace(/[\p{P}\p{S}]/gu,''))) return false;
-  const lines = value.split(/[\r\n\u2028\u2029]+/).filter(raw=>boardCheckLine(raw));
-  // 角色被標點或換行拆開時，無法確定哪一列是姓名。
-  const joined = compact.replace(/[\p{P}\p{S}]/gu,'').match(boardClientOccurrences) || [];
-  const intact = lines.reduce((n,line)=>n+(boardCheckLine(line).match(boardClientOccurrences) || []).length,0);
-  if (joined.length > intact) return true;
-  return lines.some((line,i)=>boardPrivateClientLine(line) ||
-    (i+1<lines.length && boardClientRole.test(boardCheckLine(line)) && /(?:服務|協助|注意事項)$/.test(boardCheckLine(line))));
+const boardPrivateWord = /帳密|帳號|賬密|账密|密[碼码]|口令|金鑰|密鑰|權杖|令牌|驗證碼|验证码|token|session|cookie|apikey|passw(?:or)?d|passcode|secret|bearer|ㄇㄧ[ˋˊˇ˙]?ㄇㄚ|客戶|屋主|買方|賣方|租客|房東|聯絡人/i;
+// 每次只正規化一小段。帶上前段末尾，分隔再遠、跨欄或超出卡面長度也要攔住。
+function boardWithholdsText(fields) {
+  let tail = '';
+  for (const field of fields) {
+    if (typeof field !== 'string') continue;
+    for (let start = 0; start < field.length;) {
+      let end = Math.min(start + 1024, field.length);
+      if (end < field.length && field.charCodeAt(end-1) >= 0xD800 && field.charCodeAt(end-1) <= 0xDBFF) end++;
+      const text = tail + field.slice(start,end).normalize('NFKC').replace(/[\p{Cf}\u034F\uFE00-\uFE0F\s\p{P}\p{S}]/gu,'');
+      if (boardPrivateWord.test(text)) return true;
+      tail = text.slice(-8); // 最長字樣 password / passcode 各八字。
+      start = end;
+    }
+  }
+  return false;
 }
 // 有通訊協定時也接受內網主機與 IPv6。裸網域和相鄰的中文指示詞分開處理。
-const boardLinkHead = /(?:(?:https?:\/\/|www\.)[^\s/?#,;!()<>「」『』【】。，、"'“”]+|(?:(?:[\p{Script=Latin}\d_-]{1,63}\.)+|(?:[\p{L}\d-]{0,62}(?!\p{Script=Latin})\p{L}\.)+)(?:xn--[a-z\d-]+|[a-z]{2,}|\p{L}{2,63}))(?::\d+)?/giu;
+const boardLinkHead = /(?:(?:https?:\/\/|www\.)[^\s/?#,;!()<>「」『』【】。，、"'“”]+|(?:(?:[\p{Script=Latin}\d_-]{1,63}\.){1,127}|(?:[\p{L}\d-]{0,62}(?!\p{Script=Latin})\p{L}\.){1,127})(?:xn--[a-z\d-]+|[a-z]{2,}|\p{L}{2,63}))(?::\d+)?/giu;
 function boardLinkSpans(check, value, starts, ends) {
   const spans = [];
+  const firstMark = check.search(/\.|:\/\//);
+  if (firstMark < 0) return spans;
+  // 首個點或協定前，網域標籤最多 63 個 Unicode 字元（126 個 UTF-16 單位）。
+  const start = Math.max(0,firstMark-126);
   let covered = 0;
-  for (const match of check.matchAll(boardLinkHead)) {
-    if (match.index < covered) continue;
-    let end = match.index + match[0].length;
+  for (const match of check.slice(start).matchAll(boardLinkHead)) {
+    const index = start+match.index;
+    if (index < covered) continue;
+    let end = index + match[0].length;
     if (/[/?#]/.test(check.charAt(end))) {
       let depth = 0;
       for (; end < check.length; end++) {
@@ -7346,27 +7323,34 @@ function boardLinkSpans(check, value, starts, ends) {
       }
     }
     // 保留句尾標點及包住網址的引號。
-    while (end > match.index && /[.,;!'’]/.test(check[end-1])) end--;
-    spans.push([starts[match.index],ends[end-1]]);
+    while (end > index && /[.,;!'’]/.test(check[end-1])) end--;
+    spans.push([starts[index],ends[end-1]]);
     covered = end;
   }
   return spans;
 }
 const boardPrivatePatterns = [
   /[a-z\d_+/#$@!%&*^~=.-]{28,}/gi,
-  /[\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+/gi,
+  /(?:^|[^\w.!#$%&'*+/=?^_`{|}~-])([\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+)/gi,
   /(?:^|[^a-z0-9])([a-z](?:[1289]\d{8}|[a-d]\d{8}))(?![a-z0-9])/gi,
   /(?:^|[^\d(])((?:\+?886[ .()-]*(?:\(0\)[ .-]*)?|\(?0[ .()-]*)(?:9(?:[ .()-]*\d){8}|[2-8](?:[ .()-]*\d){7,8})(?!\d)(?:[ \t]*(?:分機|ext\.?|#)[ \t]*\d+)?)/gi,
   /(?:^|\D)(\d{3,4}-\d{4})(?!\d)/g,
   /(?:市話|電話|聯絡電話)\s*[:=]\s*(\d{7,8})(?!\d)/g,
   boardRoadAddress, boardVillageAddress,
-  /(?:LINE\s*(?:ID|帳號|帳戶)\s*(?:[:=]\s*|是\s*|\s+)|LINE\s*[:=]\s*|LINE\s+(?=@))(@?[a-z\d_.-]{2,})/gi,
+  /(?:LINE\s*(?:ID|帳號|帳戶)(?:\s*[:=是]\s*|\s+)|LINE\s*[:=]\s*|LINE\s+(?=@))(@?[a-z\d_.-]{2,})/gi,
   /(?:聯絡人|聯絡姓名)\s*[:：]\s*([^\s，。；、！？]+)/g,
   /(?:^|[^\w-])((?:sk-[a-z\d_-]{16,}|AIza[\w-]{35}))(?![\w-])/gi,
   /(?:^|[^\w.])(@[a-z\d_.-]{2,})/gi
 ];
+// 正常表單最多 600 字。超長舊資料仍逐句處理，句號不屬於任何待遮的值。
+const boardMaskLimit = 32768;
 function boardShareText(value) {
   if (typeof value !== 'string' || !value.trim()) return '';
+  if (value.length <= boardMaskLimit) return boardMaskPart(value)?.trim() || '';
+  const parts = value.split('。').map(part => part.length > boardMaskLimit ? '…' : boardMaskPart(part));
+  return parts.includes(null) ? '' : parts.join('。').trim();
+}
+function boardMaskPart(value) {
   let check = '', offset = 0;
   const starts = [], ends = [];
   for (const ch of value) {
@@ -7377,6 +7361,7 @@ function boardShareText(value) {
   }
   const spans = boardLinkSpans(check,value,starts,ends);
   for (const pattern of boardPrivatePatterns) {
+    if ((pattern === boardRoadAddress || pattern === boardVillageAddress) && !check.includes('號')) continue;
     for (const match of check.matchAll(pattern)) {
       const end = match.index+match[0].length;
       let first = end-(match[1] || match[0]).length;
@@ -7389,21 +7374,21 @@ function boardShareText(value) {
     }
   }
   const invalid = /undefined|null|NaN/;
-  if (!spans.length) return invalid.test(check) ? '' : value.trim();
+  if (!spans.length) return invalid.test(check) ? null : value;
   let text = '', from = 0;
   for (const [start,end] of spans.sort((a,b)=>a[0]-b[0] || b[1]-a[1])) {
     if (end <= from) continue;
     if (!from || start >= from) text += value.slice(from,start)+'…';
     from = end;
   }
-  text = (text+value.slice(from)).trim();
-  return invalid.test(text.normalize('NFKC').replace(boardInvisible,'')) ? '' : text;
+  text += value.slice(from);
+  return invalid.test(text.normalize('NFKC').replace(boardInvisible,'')) ? null : text;
 }
 function boardShareClip(line, limit) {
   if (line.length <= limit) return line;
-  const boundaries = /[。；、！？!?;]|[.,，](?![0-9０-９])|\s+(?=\S)/g;
+  const boundaries = /[。；、！？!?;]|[.,，](?![0-9０-９])|\s+/g;
   let end = 0;
-  for (const cut of line.matchAll(boundaries)) {
+  for (const cut of line.slice(0,limit).matchAll(boundaries)) {
     const boundary = cut.index+cut[0].length;
     if (boundary >= limit) break;
     end = boundary;
@@ -7420,22 +7405,13 @@ function boardShareClip(line, limit) {
 function boardOnlyMask(text) {
   return text.includes('…') && !/[\p{L}\p{N}\p{S}]/u.test(text);
 }
-function boardCardField(value, fallback) {
-  if (typeof value !== 'string') return {text:fallback, hidden:false};
-  if (boardWithholdsText(value)) return {text:fallback, hidden:true, withheld:true};
-  const safe = boardShareText(value).replace(/\s+/g,' ').trim();
-  if (boardOnlyMask(safe) && safe !== value.trim()) return {text:fallback, hidden:true};
-  return {text:boardShareClip(safe,180) || fallback, hidden:false};
-}
-function boardPublicLines(value, heading = {}) {
-  if (typeof value !== 'string') value = '';
-  const lines = value.split(/[\r\n\u2028\u2029]+/).map(raw=>raw.trim()).filter(raw=>boardCheckLine(raw));
+function boardPublicLines(value, redacted = false) {
+  const lines = typeof value === 'string' ? value.split(/[\r\n\u2028\u2029]+/).map(s=>s.trim())
+    .filter(s=>s.normalize('NFKC').replace(boardInvisible,'').trim()) : [];
   const visible = [];
-  // 排序與截斷前先看完整文字。任一敏感提示都會連同前後各行的值一起收起。
-  if (heading.withheld || boardWithholdsText(value) || lines.some(raw=>/^LINEID[:=]$/i.test(boardCheckLine(raw)))) {
+  if (lines.some(s=>/^LINEID[:=]$/i.test(s.normalize('NFKC').replace(boardInvisible,'').replace(/\s+/gu,'')))) {
     return {visible,redacted:true,count:lines.length,withheld:true};
   }
-  let redacted = heading.hidden;
   for (const [index,raw] of lines.entries()) {
     const safe = boardShareText(raw);
     if (safe && safe !== raw) {
@@ -7455,13 +7431,13 @@ function boardDetail(value) {
 function boardExcerpt({visible,redacted,count}) {
   const candidates = [];
   for (const {raw,safe,index} of visible) {
-    if (/^(?:【[^【】]+】|(?:注意(?:事項)?|說明|溫馨提醒)\s*[:：]?|(?:各位(?:同事|夥伴|伙伴|同仁)?|大家)(?:大家)?(?:好|早安|午安|晚安|辛苦了)|各位(?:同事|同仁|夥伴)?早|哈囉(?:大家|各位)?|您好|早安|午安|晚安)[，,！!。\s]*$/.test(raw)) continue;
+    if (/^(?:【[^【】]+】|(?:注意(?:事項)?|說明|溫馨提醒)(?:\s*[:：])?|(?:各位(?:同事|夥伴|伙伴|同仁)?|大家)(?:大家)?(?:好|早安|午安|晚安|辛苦了)|各位(?:同事|同仁|夥伴)?早|哈囉(?:大家|各位)?|您好|早安|午安|晚安)[，,！!。\s]*$/.test(raw)) continue;
     if (/^(?:以下(?:為|是)?(?:通知|說明|注意事項)|請(?:大家)?(?:留意|注意|參考以下(?:說明)?|詳見(?:下方|以下))|感謝(?:大家|各位)(?:協助|配合)?)[。！!：:\s]*$/.test(raw)) continue;
     const line = boardShareClip(safe,60);
     if (!line || /^[…\s]+$/.test(line)) continue;
-    const date = /(?:\d{1,2}[月/:：]\d{1,2}|[週周星期][一二三四五六日天]|\d+\s*[時點日]|今天|明天|中午|截止|最晚|期限|月底)/.test(line);
+    const date = /(?:\d{1,2}[月/:：]\d{1,2}|[週周星期][一二三四五六日天]|\d\s*[時點日]|今天|明天|中午|截止|最晚|期限|月底)/.test(line);
     const action = /請|務必|記得|交給|交回|繳|報到|報名|回報|回覆|確認|攜帶|集合|填寫|領取|發票|禮物|贊助|獎金/.test(line);
-    const place = /地點|集合處|會議室|櫃台|[一二三四五六七八九\d]+樓|會場/.test(line);
+    const place = /地點|集合處|會議室|櫃台|[一二三四五六七八九\d]樓|會場/.test(line);
     candidates.push({line,index,score:Number(date)*4+Number(action)*2+Number(place)});
   }
   if (!candidates.length && redacted) return '點開看內容';
@@ -7473,38 +7449,28 @@ function boardExcerpt({visible,redacted,count}) {
   const excerpt = selected.map(c=>c.line).join('\n');
   return contiguous && count>3 && !excerpt.endsWith('…') ? excerpt+'…' : excerpt;
 }
-function boardCardCopy(rawTitle, body, fallback) {
-  const heading = boardCardField(rawTitle,fallback);
-  // 標記也可能從標題末字一路寫到內文首字。
-  if (!heading.withheld && typeof rawTitle === 'string' && typeof body === 'string') {
-    heading.withheld = boardHasCredential(rawTitle+body);
-  }
-  const lines = boardPublicLines(body,heading);
-  const publicHeading = /^(?:一般|重要|系統|店內|門市|交班|交接|班務|資料|會議|活動)?(?:公告|通知|提醒|交接|安排|更新|說明|活動)$/;
-  const title = lines.withheld && !publicHeading.test(heading.text) ? fallback : heading.text;
-  return {title, excerpt:boardExcerpt(lines), withheld:lines.withheld};
+function boardCardCopy(rawTitle, body, fallback, ...details) {
+  const generic = /^(?:一般|重要|系統|店內|門市|交班|交接|班務|資料|會議|活動)?(?:公告|通知|提醒|交接|安排|更新|說明|活動)$/;
+  const withheld = () => ({title:typeof rawTitle === 'string' && generic.test(rawTitle.trim()) ? rawTitle.trim() : fallback,
+    excerpt:'點開看內容',withheld:true});
+  if (boardWithholdsText([rawTitle,body,...details])) return withheld();
+  const safe = boardShareText(rawTitle).replace(/\s+/g,' ').trim();
+  const masked = boardOnlyMask(safe) && safe !== rawTitle.trim();
+  const lines = boardPublicLines(body,masked);
+  if (lines.withheld) return withheld();
+  return {title:(!masked && boardShareClip(safe,180)) || fallback,excerpt:boardExcerpt(lines)};
 }
-function shareField(value, fallback, excerpt = false, type = '') {
-  if (type === 'notice' || type === 'event') {
-    if (excerpt) return boardExcerpt(boardPublicLines(value)) || fallback;
-    return boardCardField(value,fallback).text;
-  }
+function shareField(value, fallback, type = '') {
   const safe = shareText(value);
   if (!safe) return fallback;
   const check = safe.normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g, '');
   const audience = /結果|票數|誰投|投給|票選名單|投票紀錄|投票明細/;
   const visibility = /能看|可以看|可看|看[得不見到出]|可見|查[看閱詢]|可查|開[放啟]|閱覽|公開|顯示|僅|只有|只限|只供/;
   // 先檢查完整欄位，敏感資訊在摘要末端時也得換掉整段。
-  const checkPrice = type !== 'notice' && type !== 'event' && type !== 'order';
+  const checkPrice = type !== 'order';
   if (!shareText(check) || (checkPrice && shareHasPrice(check)) ||
       /匿名|undefined|null|NaN/.test(check) || (audience.test(check) && visibility.test(check))) return fallback;
   if (type === 'order') return value;
-  if (excerpt) {
-    const lines = value.split(/[\r\n\u2028\u2029]+/)
-      .map(line => line.replace(/[!！]+/g, ' ').trim().replace(/\s+/g, ' ')).filter(Boolean);
-    const firstLines = lines.slice(0, 3).join('\n');
-    return shareClip(firstLines + (lines.length > 3 ? '…' : ''), 60);
-  }
   return shareClip(safe.replace(/[!！]+/g, ' ').trim() || fallback, 180);
 }
 
@@ -7545,7 +7511,7 @@ function sharePanel(contents) {
 }
 
 function dayReminderText(value) {
-  if (typeof value !== 'string') return '';
+  if (typeof value !== 'string' || value.length > 4096) return '';
   const text = value.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0F\u200D\u20E3]/gu, '')
     .replace(/[!！]+/g, '').trim().replace(/\s+/g, ' ');
   // 秘書的「電話轉接」是設備操作。只放行這個詞，號碼與其他欄位仍照原卡片規則檢查。
@@ -7700,7 +7666,7 @@ function buildSharedDaysCard(record, dates, uri) {
 
 function buildShareCard(type, record) {
   if (!Object.prototype.hasOwnProperty.call(shareStyles, type) || !record || !validSharedId(record.id) ||
-      !/^[\w-]+$/.test(CFG.liffId || '')) return null;
+      (CFG.liffId || '').length > 1000 || !/^[\w-]+$/.test(CFG.liffId || '')) return null;
   const uri = 'https://liff.line.me/' + CFG.liffId + '?open=' + type + '&id=' + encodeURIComponent(record.id);
   if (uri.length > 1000) return null;
 
@@ -7710,7 +7676,7 @@ function buildShareCard(type, record) {
   let title, previewAction, previewSubject, previewEnd = '', headerNote = '', tag = style.tag, button = style.button;
   if (type === 'poll' || type === 'order') {
     const poll = type === 'poll';
-    title = shareField(record.title, poll ? '請選出你的偏好' : '一起訂餐', false, type);
+    title = shareField(record.title, poll ? '請選出你的偏好' : '一起訂餐', type);
     const deadline = shareDeadline(record.until);
     const deadlineRow = shareRow('截止', record.closed ? '已截止，可點開查看' : deadline || '由發起人截止');
     previewAction = record.closed ? (poll ? '查看已截止的投票' : '查看已截止的點餐') : (poll ? '請投票' : '請點餐');
@@ -7725,9 +7691,9 @@ function buildShareCard(type, record) {
       details.push(sharePanel([shareLine('選項', 1, '#626262'), ...list]), deadlineRow);
     } else {
       const count = Array.isArray(record.items) ? record.items.length : 0;
-      details.push(shareRow('店家', shareField(record.shop, '請見點餐頁', false, type), 2),
+      details.push(shareRow('店家', shareField(record.shop, '請見點餐頁', type), 2),
         shareRow('菜單', count ? '可選 ' + count + ' 種' : '點開查看餐點'),
-        ...(Array.isArray(record.groups) && record.groups.length ? [shareRow('每份選', shareField(record.groups.map(g => g.name).join('、'), '點開查看', false, type), 2)] : []),
+        ...(Array.isArray(record.groups) && record.groups.length ? [shareRow('每份選', shareField(record.groups.map(g => g.name).join('、'), '點開查看', type), 2)] : []),
         divider, deadlineRow);
       if (record.manage && Array.isArray(record.missing) && record.missing.length)
         details.push(shareLine('還沒點：' + record.missing.map(name => shareField(name,'同事')).join('、'),0));
@@ -7755,15 +7721,13 @@ function buildShareCard(type, record) {
     if (dates.length === 1 && ['am','pm'].includes(record.shift)) return buildOpenShiftCard(record.id, record.shift, uri + '&shift=' + record.shift);
     return dates.length === 1 ? buildDayCard(record, uri) : buildSharedDaysCard(record, dates, uri);
   } else if (type === 'event') {
-    const copy = boardCardCopy(record.name,record.desc,'店裡的活動安排');
+    const copy = boardCardCopy(record.name,record.desc,'店裡的活動安排',record.time,record.place,record.date);
     title = copy.title;
     const date = shareDate(record.date);
-    const time = boardDetail(record.time), place = boardDetail(record.place);
-    // 活動的敏感值也可能出現在時間或地點，只保留明確的鐘點與公共集合處。
-    if (copy.withheld) {
-      if (!/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(time.text)) time.text = '';
-      if (!/^(?:[一二三四五六七八九十\d]{1,3}樓)?(?:門市|櫃台|會議室|接待區)$/.test(place.text)) place.text = '';
-    }
+    const detail = (value, format) => copy.withheld
+      ? {text:typeof value === 'string' && format.test(value.trim()) ? value.trim() : ''} : boardDetail(value);
+    const time = detail(record.time,/^(?:[01]?\d|2[0-3]):[0-5]\d$/);
+    const place = detail(record.place,/^(?:[一二三四五六七八九十\d]{1,3}樓)?(?:門市|櫃台|會議室|接待區)$/);
     details.push(sharePanel([shareRow('日期', date || '日期待確認'),
       shareRow('時間', time.text || '時間待確認', 2)]),
       shareRow('地點', place.text || '請見活動頁', 2));
