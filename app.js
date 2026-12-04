@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 96;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 97;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -7280,25 +7280,49 @@ const boardRoadAddress = /(?:[\p{Script=Han}]{2,4}[市縣])?(?:[\p{Script=Han}]{
 const boardVillageAddress = /[\p{Script=Han}]{2,4}[市縣][\p{Script=Han}]{1,5}[鄉鎮市區][\p{Script=Han}]{1,5}[村里](?:[0-9一二三四五六七八九十]+鄰)?[\p{Script=Han}]{0,8}\d+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+樓(?:之\d+)?)?/gu;
 const boardInvisible = /[\p{Cf}\u034F\uFE00-\uFE0F]/gu;
 const boardCredential = /帳密|帳號|賬密|账密|密[碼码]|口令|金鑰|密鑰|權杖|令牌|驗證碼|验证码|token|session|cookie|api[-_]?key|passw(?:or)?d|passcode|secret|bearer/i;
-// 標題本身就是值的欄名時，內文第一列承接該欄名。
-const boardValueHeading = new RegExp('(?:' + boardCredential.source + ')(?:為|是|如下|如下所示|在下方)?[:=：]?$', 'i');
 function boardCheckLine(raw) {
   return raw.normalize('NFKC').replace(boardInvisible,'').replace(/\s+/gu,'');
 }
-function boardHasClientName(line) {
-  const roles = /客戶|屋主|買方|賣方|租客|房東|聯絡人/g;
-  if (!roles.test(line)) return false;
-  // 有角色又有稱呼／代號時，不限兩者先後或距離。
-  if (/\p{Script=Han}(?:先生|小姐|太太|[RS](?![a-z]))/iu.test(line)) return true;
-  roles.lastIndex = 0;
-  for (const role of line.matchAll(roles)) {
-    const after = line.slice(role.index + role[0].length).replace(/^[\p{P}\p{S}]+/u,'');
-    if (!/^\p{Script=Han}{2}/u.test(after)) continue;
-    // 明確的一般通知用語可保留。並列的角色會分別再檢查，其他緊接的中文視為疑似姓名。
-    if (/^(?:[與及和或]?(?:客戶|屋主|買方|賣方|租客|房東|聯絡人)|請|均可|皆可|均須|皆須|確認|回覆|回報|參加|報名|服務|資料|名單|協助|準時|如有|若有|應於|須於|本週|下週|週[一二三四五六日]|匿名問卷|注意事項|說明會|座談會|聯絡方式)/u.test(after)) continue;
-    return true;
-  }
-  return false;
+function boardHasCredential(value) {
+  const check = boardCheckLine(value).replace(/[\p{P}\p{S}]/gu,'').replace(/ㄇㄧ[ˋˊˇ˙]?ㄇㄚ[ˇˊˋ˙]?/gu,'密碼');
+  return boardCredential.test(check);
+}
+const boardClientRole = /客戶|屋主|買方|賣方|租客|房東|聯絡人/;
+const boardClientOccurrences = new RegExp(boardClientRole.source,'g');
+const boardClientSubject = new RegExp('(?:'+boardClientRole.source+')(?:[與及和或、](?:'+boardClientRole.source+'))*');
+function boardPrivateClientLine(raw) {
+  const line = boardCheckLine(raw);
+  const subject = boardClientSubject.exec(line);
+  if (!subject) return false;
+  const before = line.slice(0,subject.index), after = line.slice(subject.index+subject[0].length);
+  // 冒號／表格與人名串列不能因角色後面有動詞而放行。網址沿用原遮蔽。
+  const visible = boardShareText(raw).normalize('NFKC');
+  if (/[:=]\s*\S|[|\t]/u.test(visible) || /\p{Script=Han}{2,4}、\p{Script=Han}{2}/u.test(line) ||
+      /\p{Script=Han}(?:先生|小姐|太太|[RS](?![a-z]))/iu.test(line)) return true;
+  if (!after && /^(?:(?:早班|晚班|同事)?(?:請)?(?:留意|確認|回覆|回報)[。！？!])+$/.test(before)) return false;
+  if (!/^(?:(?:敬?請)?(?:通知|轉知|提醒|邀請|聯繫)|請|本週|下週)?$/.test(before)) return true;
+  if (!after) return !before; // 獨立的角色欄名可指向之後任一列。
+  if (/^(?:服務|協助|注意事項)$/.test(after)) return false;
+  // 用已遮連結的文字檢查整個動作句，避免「請確認」後面緊接姓名。
+  const publicLine = boardCheckLine(visible);
+  const action = publicLine.slice(subject.index+subject[0].length).replace(/^(?:請|均可|皆可|均須|皆須)/,'')
+    .replace(/^(?:於)?(?:\d{1,2}[/月]\d{1,2}日?|[週周][一二三四五六日天])(?:以前|前)?/,'');
+  const verb = /^(?:確認|回覆|回報|參加|報名|填寫?|核對|攜帶|出席|簽到|集合|準備|處理|協助(?:回覆|回報|確認)|準時(?:出席|參加))/.exec(action);
+  if (!verb || /[:=]$/.test(line)) return true;
+  const rest = action.slice(verb[0].length);
+  return !/^(?:時間|日期|地點|進度|人數|是否|出席|參加|活動|說明會|座談會|會議|表單|資料|清單|證件|行程|完成|以前|前|[週周][一二三四五六日天]|\d{1,2}[/月]\d{1,2}日?|[.。!！?？,，…])*$/.test(rest);
+}
+function boardWithholdsText(value) {
+  if (boardHasCredential(value)) return true;
+  const compact = boardCheckLine(value);
+  if (!boardClientRole.test(compact.replace(/[\p{P}\p{S}]/gu,''))) return false;
+  const lines = value.split(/[\r\n\u2028\u2029]+/).filter(raw=>boardCheckLine(raw));
+  // 角色被標點或換行拆開時，無法確定哪一列是姓名。
+  const joined = compact.replace(/[\p{P}\p{S}]/gu,'').match(boardClientOccurrences) || [];
+  const intact = lines.reduce((n,line)=>n+(boardCheckLine(line).match(boardClientOccurrences) || []).length,0);
+  if (joined.length > intact) return true;
+  return lines.some((line,i)=>boardPrivateClientLine(line) ||
+    (i+1<lines.length && boardClientRole.test(boardCheckLine(line)) && /(?:服務|協助|注意事項)$/.test(boardCheckLine(line))));
 }
 // 有通訊協定時也接受內網主機與 IPv6。裸網域和相鄰的中文指示詞分開處理。
 const boardLinkHead = /(?:(?:https?:\/\/|www\.)[^\s/?#,;!()<>「」『』【】。，、"'“”]+|(?:(?:[\p{Script=Latin}\d_-]{1,63}\.)+|(?:[\p{L}\d-]{0,62}(?!\p{Script=Latin})\p{L}\.)+)(?:xn--[a-z\d-]+|[a-z]{2,}|\p{L}{2,63}))(?::\d+)?/giu;
@@ -7398,32 +7422,27 @@ function boardOnlyMask(text) {
 }
 function boardCardField(value, fallback) {
   if (typeof value !== 'string') return {text:fallback, hidden:false};
-  const check = boardCheckLine(value);
-  if (boardCredential.test(check) || boardHasClientName(check)) {
-    return {text:fallback, hidden:true, valueFollows:boardValueHeading.test(check)};
-  }
+  if (boardWithholdsText(value)) return {text:fallback, hidden:true, withheld:true};
   const safe = boardShareText(value).replace(/\s+/g,' ').trim();
   if (boardOnlyMask(safe) && safe !== value.trim()) return {text:fallback, hidden:true};
   return {text:boardShareClip(safe,180) || fallback, hidden:false};
 }
 function boardPublicLines(value, heading = {}) {
   if (typeof value !== 'string') value = '';
-  const lines = value.split(/[\r\n\u2028\u2029]+/).map(raw=>({raw:raw.trim(),check:boardCheckLine(raw)})).filter(line=>line.check);
+  const lines = value.split(/[\r\n\u2028\u2029]+/).map(raw=>raw.trim()).filter(raw=>boardCheckLine(raw));
   const visible = [];
-  let skipNext = heading.valueFollows, redacted = heading.hidden;
-  for (const [index,{raw,check}] of lines.entries()) {
-    const credential = boardCredential.test(check);
-    const blocked = credential || skipNext || boardHasClientName(check);
-    // 不猜下一列哪段是值，空行也不能把標記和值隔開。
-    skipNext = credential;
-    if (blocked) { redacted = true; continue; }
+  // 排序與截斷前先看完整文字。任一敏感提示都會連同前後各行的值一起收起。
+  if (heading.withheld || boardWithholdsText(value) || lines.some(raw=>/^LINEID[:=]$/i.test(boardCheckLine(raw)))) {
+    return {visible,redacted:true,count:lines.length,withheld:true};
+  }
+  let redacted = heading.hidden;
+  for (const [index,raw] of lines.entries()) {
     const safe = boardShareText(raw);
     if (safe && safe !== raw) {
       redacted = true;
       if (boardOnlyMask(safe)) continue;
     }
-    const valueOnly = index > 0 && /^(?:LINE(?:ID|帳號)|聯絡人)[:=]$/i.test(lines[index-1].check);
-    if (valueOnly || /^(?:聯絡人|聯絡姓名)\s*[:：]\s*[^\s，。；、！？]+$/.test(raw)) { redacted = true; continue; }
+    if (/^(?:聯絡人|聯絡姓名)\s*[:：]\s*[^\s，。；、！？]+$/.test(raw)) { redacted = true; continue; }
     if (safe) visible.push({raw,safe,index});
   }
   return {visible,redacted,count:lines.length};
@@ -7433,8 +7452,7 @@ function boardDetail(value) {
   const text = visible.map(line=>line.safe).join(' ').replace(/\s+/g,' ');
   return {text:boardShareClip(text,180), redacted};
 }
-function boardExcerpt(value, heading = {}) {
-  const {visible,redacted,count} = boardPublicLines(value,heading);
+function boardExcerpt({visible,redacted,count}) {
   const candidates = [];
   for (const {raw,safe,index} of visible) {
     if (/^(?:【[^【】]+】|(?:注意(?:事項)?|說明|溫馨提醒)\s*[:：]?|(?:各位(?:同事|夥伴|伙伴|同仁)?|大家)(?:大家)?(?:好|早安|午安|晚安|辛苦了)|各位(?:同事|同仁|夥伴)?早|哈囉(?:大家|各位)?|您好|早安|午安|晚安)[，,！!。\s]*$/.test(raw)) continue;
@@ -7455,9 +7473,20 @@ function boardExcerpt(value, heading = {}) {
   const excerpt = selected.map(c=>c.line).join('\n');
   return contiguous && count>3 && !excerpt.endsWith('…') ? excerpt+'…' : excerpt;
 }
+function boardCardCopy(rawTitle, body, fallback) {
+  const heading = boardCardField(rawTitle,fallback);
+  // 標記也可能從標題末字一路寫到內文首字。
+  if (!heading.withheld && typeof rawTitle === 'string' && typeof body === 'string') {
+    heading.withheld = boardHasCredential(rawTitle+body);
+  }
+  const lines = boardPublicLines(body,heading);
+  const publicHeading = /^(?:一般|重要|系統|店內|門市|交班|交接|班務|資料|會議|活動)?(?:公告|通知|提醒|交接|安排|更新|說明|活動)$/;
+  const title = lines.withheld && !publicHeading.test(heading.text) ? fallback : heading.text;
+  return {title, excerpt:boardExcerpt(lines), withheld:lines.withheld};
+}
 function shareField(value, fallback, excerpt = false, type = '') {
   if (type === 'notice' || type === 'event') {
-    if (excerpt) return boardExcerpt(value) || fallback;
+    if (excerpt) return boardExcerpt(boardPublicLines(value)) || fallback;
     return boardCardField(value,fallback).text;
   }
   const safe = shareText(value);
@@ -7726,22 +7755,27 @@ function buildShareCard(type, record) {
     if (dates.length === 1 && ['am','pm'].includes(record.shift)) return buildOpenShiftCard(record.id, record.shift, uri + '&shift=' + record.shift);
     return dates.length === 1 ? buildDayCard(record, uri) : buildSharedDaysCard(record, dates, uri);
   } else if (type === 'event') {
-    const heading = boardCardField(record.name,'店裡的活動安排');
-    title = heading.text;
+    const copy = boardCardCopy(record.name,record.desc,'店裡的活動安排');
+    title = copy.title;
     const date = shareDate(record.date);
     const time = boardDetail(record.time), place = boardDetail(record.place);
+    // 活動的敏感值也可能出現在時間或地點，只保留明確的鐘點與公共集合處。
+    if (copy.withheld) {
+      if (!/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(time.text)) time.text = '';
+      if (!/^(?:[一二三四五六七八九十\d]{1,3}樓)?(?:門市|櫃台|會議室|接待區)$/.test(place.text)) place.text = '';
+    }
     details.push(sharePanel([shareRow('日期', date || '日期待確認'),
       shareRow('時間', time.text || '時間待確認', 2)]),
       shareRow('地點', place.text || '請見活動頁', 2));
     const hiddenDetails = !date && !time.text && !place.text && (time.redacted || place.redacted);
-    const excerpt = boardExcerpt(record.desc,heading) || (hiddenDetails ? '點開看內容' : '');
+    const excerpt = copy.excerpt || (hiddenDetails ? '點開看內容' : '');
     if (excerpt) { details.push(shareLine(excerpt,4)); previewSubject = title + '｜' + excerpt.replace(/\n/g,' '); }
     previewAction = '看活動';
     if (date) previewEnd = '（' + date.replace(/（.）$/, '') + '）';
   } else if (type === 'notice') {
-    const heading = boardCardField(record.title,'給同事的提醒');
-    title = heading.text;
-    const excerpt = boardExcerpt(record.body,heading);
+    const copy = boardCardCopy(record.title,record.body,'給同事的提醒');
+    title = copy.title;
+    const excerpt = copy.excerpt;
     if (excerpt) details.push(shareLine(excerpt, 4));
     if (record.pin) tag = '重要公告';
     previewAction = tag;
