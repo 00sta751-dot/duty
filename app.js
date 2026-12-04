@@ -1,7 +1,7 @@
 /* 值班表前端。身分＝LINE 登入；資料都跟後端要，這裡只負責顯示與送出動作。 */
 const bootClock = () => typeof performance !== 'undefined' && typeof performance.now === 'function' ? Math.round(performance.now()) : null;
 const bootSample = {scriptStart:bootClock(), snapshotPaint:null, liffReady:null, stateResponse:null, latestPaint:null};
-const APP_VER = 95;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
+const APP_VER = 96;                              // 每次改版加 1，並同步改 version.json；開著的舊頁面會自己換成新版
 const CFG = window.DUTY_CONFIG || {};
 const WD = "日一二三四五六";
 const ssMem = {};   // sessionStorage 被瀏覽器關掉時改記在記憶體，不能因為這個連班表都打不開
@@ -7278,7 +7278,58 @@ function shareHasPrice(text) {
 // The source indices also cover full-width digits, combining forms and invisible separators.
 const boardRoadAddress = /(?:[\p{Script=Han}]{2,4}[市縣])?(?:[\p{Script=Han}]{1,5}[鄉鎮市區])?(?:[\p{Script=Han}]{1,5}[里村])?[\p{Script=Han}一二三四五六七八九十0-9]{1,9}(?:路|街|大道)(?:[一二三四五六七八九十0-9]+段)?(?:\d+巷)?(?:\d+弄)?[0-9一二三四五六七八九十百]+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+[樓F](?:之\d+)?)?/giu;
 const boardVillageAddress = /[\p{Script=Han}]{2,4}[市縣][\p{Script=Han}]{1,5}[鄉鎮市區][\p{Script=Han}]{1,5}[村里](?:[0-9一二三四五六七八九十]+鄰)?[\p{Script=Han}]{0,8}\d+(?:[-之]\d+)?號(?:之\d+)?(?:[0-9一二三四五六七八九十地下]+樓(?:之\d+)?)?/gu;
+const boardInvisible = /[\p{Cf}\u034F\uFE00-\uFE0F]/gu;
+const boardCredential = /帳密|帳號|賬密|账密|密[碼码]|口令|金鑰|密鑰|權杖|令牌|驗證碼|验证码|token|session|cookie|api[-_]?key|passw(?:or)?d|passcode|secret|bearer/i;
+// 標題本身就是值的欄名時，內文第一列承接該欄名。
+const boardValueHeading = new RegExp('(?:' + boardCredential.source + ')(?:為|是|如下|如下所示|在下方)?[:=：]?$', 'i');
+function boardCheckLine(raw) {
+  return raw.normalize('NFKC').replace(boardInvisible,'').replace(/\s+/gu,'');
+}
+function boardHasClientName(line) {
+  const roles = /客戶|屋主|買方|賣方|租客|房東|聯絡人/g;
+  if (!roles.test(line)) return false;
+  // 有角色又有稱呼／代號時，不限兩者先後或距離。
+  if (/\p{Script=Han}(?:先生|小姐|太太|[RS](?![a-z]))/iu.test(line)) return true;
+  roles.lastIndex = 0;
+  for (const role of line.matchAll(roles)) {
+    const after = line.slice(role.index + role[0].length).replace(/^[\p{P}\p{S}]+/u,'');
+    if (!/^\p{Script=Han}{2}/u.test(after)) continue;
+    // 明確的一般通知用語可保留。並列的角色會分別再檢查，其他緊接的中文視為疑似姓名。
+    if (/^(?:[與及和或]?(?:客戶|屋主|買方|賣方|租客|房東|聯絡人)|請|均可|皆可|均須|皆須|確認|回覆|回報|參加|報名|服務|資料|名單|協助|準時|如有|若有|應於|須於|本週|下週|週[一二三四五六日]|匿名問卷|注意事項|說明會|座談會|聯絡方式)/u.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+// 有通訊協定時也接受內網主機與 IPv6。裸網域和相鄰的中文指示詞分開處理。
+const boardLinkHead = /(?:(?:https?:\/\/|www\.)[^\s/?#,;!()<>「」『』【】。，、"'“”]+|(?:(?:[\p{Script=Latin}\d_-]{1,63}\.)+|(?:[\p{L}\d-]{0,62}(?!\p{Script=Latin})\p{L}\.)+)(?:xn--[a-z\d-]+|[a-z]{2,}|\p{L}{2,63}))(?::\d+)?/giu;
+function boardLinkSpans(check, value, starts, ends) {
+  const spans = [];
+  let covered = 0;
+  for (const match of check.matchAll(boardLinkHead)) {
+    if (match.index < covered) continue;
+    let end = match.index + match[0].length;
+    if (/[/?#]/.test(check.charAt(end))) {
+      let depth = 0;
+      for (; end < check.length; end++) {
+        const ch = check[end], original = value[starts[end]];
+        if (/[\s<>"“”「」『』【】《》。、，；！]/u.test(original)) break;
+        if (ch === '(') depth++;
+        if (ch === ')') {
+          if (!depth) break;
+          depth--;
+        }
+        if (/[,;!]/.test(ch) && /^(?:\p{Script=Han}|https?:\/\/|www\.)/iu.test(check.slice(end+1))) break;
+      }
+    }
+    // 保留句尾標點及包住網址的引號。
+    while (end > match.index && /[.,;!'’]/.test(check[end-1])) end--;
+    spans.push([starts[match.index],ends[end-1]]);
+    covered = end;
+  }
+  return spans;
+}
 const boardPrivatePatterns = [
+  /[a-z\d_+/#$@!%&*^~=.-]{28,}/gi,
   /[\w.!#$%&'*+/=?^_`{|}~-]+@[\w-]+(?:\.[\w-]+)+/gi,
   /(?:^|[^a-z0-9])([a-z](?:[1289]\d{8}|[a-d]\d{8}))(?![a-z0-9])/gi,
   /(?:^|[^\d(])((?:\+?886[ .()-]*(?:\(0\)[ .-]*)?|\(?0[ .()-]*)(?:9(?:[ .()-]*\d){8}|[2-8](?:[ .()-]*\d){7,8})(?!\d)(?:[ \t]*(?:分機|ext\.?|#)[ \t]*\d+)?)/gi,
@@ -7286,8 +7337,6 @@ const boardPrivatePatterns = [
   /(?:市話|電話|聯絡電話)\s*[:=]\s*(\d{7,8})(?!\d)/g,
   boardRoadAddress, boardVillageAddress,
   /(?:LINE\s*(?:ID|帳號|帳戶)\s*(?:[:=]\s*|是\s*|\s+)|LINE\s*[:=]\s*|LINE\s+(?=@))(@?[a-z\d_.-]{2,})/gi,
-  /(?:帳密|帳號|密碼|口令|金鑰|權杖|token|session|cookie|api[-_ ]?key|password|passwd|secret|bearer)(?:\s*[:=]\s*|\s+(?=[a-z\d_"「\x27])|[是為]\s*)("[^"\n]+"|'[^'\n]+'|「[^」\n]+」|[^\s，。；、！？【】（）,;!]+)/gi,
-  /(?:https?:\/\/)?line\.me\/(?:ti\/p\/|R\/ti\/p\/)[^\s，。；、！？]+/gi,
   /(?:聯絡人|聯絡姓名)\s*[:：]\s*([^\s，。；、！？]+)/g,
   /(?:^|[^\w-])((?:sk-[a-z\d_-]{16,}|AIza[\w-]{35}))(?![\w-])/gi,
   /(?:^|[^\w.])(@[a-z\d_.-]{2,})/gi
@@ -7297,14 +7346,12 @@ function boardShareText(value) {
   let check = '', offset = 0;
   const starts = [], ends = [];
   for (const ch of value) {
-    const part = ch.normalize('NFKC').replace(/[\u200B-\u200F\u2060\uFEFF]/g,'');
+    const part = ch.normalize('NFKC').replace(boardInvisible,'');
     for (let i=0;i<part.length;i++) { starts.push(offset); ends.push(offset+ch.length); }
     check += part;
     offset += ch.length;
   }
-  // Preserve the existing fallback for invalid renderer values in free-text fields.
-  if (/undefined|null|NaN/.test(check)) return '';
-  const spans = [];
+  const spans = boardLinkSpans(check,value,starts,ends);
   for (const pattern of boardPrivatePatterns) {
     for (const match of check.matchAll(pattern)) {
       const end = match.index+match[0].length;
@@ -7317,14 +7364,16 @@ function boardShareText(value) {
       spans.push([starts[first],ends[end-1]]);
     }
   }
-  if (!spans.length) return value.trim();
+  const invalid = /undefined|null|NaN/;
+  if (!spans.length) return invalid.test(check) ? '' : value.trim();
   let text = '', from = 0;
   for (const [start,end] of spans.sort((a,b)=>a[0]-b[0] || b[1]-a[1])) {
     if (end <= from) continue;
     if (!from || start >= from) text += value.slice(from,start)+'…';
     from = end;
   }
-  return (text+value.slice(from)).trim();
+  text = (text+value.slice(from)).trim();
+  return invalid.test(text.normalize('NFKC').replace(boardInvisible,'')) ? '' : text;
 }
 function boardShareClip(line, limit) {
   if (line.length <= limit) return line;
@@ -7344,35 +7393,72 @@ function boardShareClip(line, limit) {
   }
   return '';
 }
-function boardExcerpt(value) {
-  if (typeof value !== 'string') return '';
-  const lines = value.split(/[\r\n\u2028\u2029]+/).map(line=>line.trim()).filter(Boolean);
+function boardOnlyMask(text) {
+  return text.includes('…') && !/[\p{L}\p{N}\p{S}]/u.test(text);
+}
+function boardCardField(value, fallback) {
+  if (typeof value !== 'string') return {text:fallback, hidden:false};
+  const check = boardCheckLine(value);
+  if (boardCredential.test(check) || boardHasClientName(check)) {
+    return {text:fallback, hidden:true, valueFollows:boardValueHeading.test(check)};
+  }
+  const safe = boardShareText(value).replace(/\s+/g,' ').trim();
+  if (boardOnlyMask(safe) && safe !== value.trim()) return {text:fallback, hidden:true};
+  return {text:boardShareClip(safe,180) || fallback, hidden:false};
+}
+function boardPublicLines(value, heading = {}) {
+  if (typeof value !== 'string') value = '';
+  const lines = value.split(/[\r\n\u2028\u2029]+/).map(raw=>({raw:raw.trim(),check:boardCheckLine(raw)})).filter(line=>line.check);
+  const visible = [];
+  let skipNext = heading.valueFollows, redacted = heading.hidden;
+  for (const [index,{raw,check}] of lines.entries()) {
+    const credential = boardCredential.test(check);
+    const blocked = credential || skipNext || boardHasClientName(check);
+    // 不猜下一列哪段是值，空行也不能把標記和值隔開。
+    skipNext = credential;
+    if (blocked) { redacted = true; continue; }
+    const safe = boardShareText(raw);
+    if (safe && safe !== raw) {
+      redacted = true;
+      if (boardOnlyMask(safe)) continue;
+    }
+    const valueOnly = index > 0 && /^(?:LINE(?:ID|帳號)|聯絡人)[:=]$/i.test(lines[index-1].check);
+    if (valueOnly || /^(?:聯絡人|聯絡姓名)\s*[:：]\s*[^\s，。；、！？]+$/.test(raw)) { redacted = true; continue; }
+    if (safe) visible.push({raw,safe,index});
+  }
+  return {visible,redacted,count:lines.length};
+}
+function boardDetail(value) {
+  const {visible,redacted} = boardPublicLines(value);
+  const text = visible.map(line=>line.safe).join(' ').replace(/\s+/g,' ');
+  return {text:boardShareClip(text,180), redacted};
+}
+function boardExcerpt(value, heading = {}) {
+  const {visible,redacted,count} = boardPublicLines(value,heading);
   const candidates = [];
-  for (const [index,raw] of lines.entries()) {
+  for (const {raw,safe,index} of visible) {
     if (/^(?:【[^【】]+】|(?:注意(?:事項)?|說明|溫馨提醒)\s*[:：]?|(?:各位(?:同事|夥伴|伙伴|同仁)?|大家)(?:大家)?(?:好|早安|午安|晚安|辛苦了)|各位(?:同事|同仁|夥伴)?早|哈囉(?:大家|各位)?|您好|早安|午安|晚安)[，,！!。\s]*$/.test(raw)) continue;
     if (/^(?:以下(?:為|是)?(?:通知|說明|注意事項)|請(?:大家)?(?:留意|注意|參考以下(?:說明)?|詳見(?:下方|以下))|感謝(?:大家|各位)(?:協助|配合)?)[。！!：:\s]*$/.test(raw)) continue;
-    const valueOnly = index > 0 && /^(?:帳密|帳號|密碼|金鑰|token|cookie|password|api[-_ ]?key|LINE\s*(?:ID|帳號)|聯絡人)\s*[:：=]$/i.test(lines[index-1]);
-    if (valueOnly || /^(?:聯絡人|聯絡姓名)\s*[:：]\s*[^\s，。；、！？]+$/.test(raw)) continue;
-    const line = boardShareClip(boardShareText(raw),60);
+    const line = boardShareClip(safe,60);
     if (!line || /^[…\s]+$/.test(line)) continue;
     const date = /(?:\d{1,2}[月/:：]\d{1,2}|[週周星期][一二三四五六日天]|\d+\s*[時點日]|今天|明天|中午|截止|最晚|期限|月底)/.test(line);
     const action = /請|務必|記得|交給|交回|繳|報到|報名|回報|回覆|確認|攜帶|集合|填寫|領取|發票|禮物|贊助|獎金/.test(line);
     const place = /地點|集合處|會議室|櫃台|[一二三四五六七八九\d]+樓|會場/.test(line);
     candidates.push({line,index,score:Number(date)*4+Number(action)*2+Number(place)});
   }
+  if (!candidates.length && redacted) return '點開看內容';
   // A complete lead already carrying three useful facts retains its original priority.
   const lead = candidates.slice(0,3);
   const keepLead = lead.length===3 && lead.every((c,i)=>c.index===i && c.score);
   const selected = keepLead ? lead : candidates.sort((a,b)=>b.score-a.score || a.index-b.index).slice(0,3).sort((a,b)=>a.index-b.index);
   const contiguous = selected.length===3 && selected.every((c,i)=>c.index===i);
   const excerpt = selected.map(c=>c.line).join('\n');
-  return contiguous && lines.length>3 && !excerpt.endsWith('…') ? excerpt+'…' : excerpt;
+  return contiguous && count>3 && !excerpt.endsWith('…') ? excerpt+'…' : excerpt;
 }
 function shareField(value, fallback, excerpt = false, type = '') {
   if (type === 'notice' || type === 'event') {
     if (excerpt) return boardExcerpt(value) || fallback;
-    const title = boardShareText(value).replace(/\s+/g,' ').trim();
-    return boardShareClip(title,180) || fallback;
+    return boardCardField(value,fallback).text;
   }
   const safe = shareText(value);
   if (!safe) return fallback;
@@ -7640,18 +7726,22 @@ function buildShareCard(type, record) {
     if (dates.length === 1 && ['am','pm'].includes(record.shift)) return buildOpenShiftCard(record.id, record.shift, uri + '&shift=' + record.shift);
     return dates.length === 1 ? buildDayCard(record, uri) : buildSharedDaysCard(record, dates, uri);
   } else if (type === 'event') {
-    title = shareField(record.name, '店裡的活動安排', false, type);
+    const heading = boardCardField(record.name,'店裡的活動安排');
+    title = heading.text;
     const date = shareDate(record.date);
+    const time = boardDetail(record.time), place = boardDetail(record.place);
     details.push(sharePanel([shareRow('日期', date || '日期待確認'),
-      shareRow('時間', shareField(record.time, '時間待確認', false, type), 2)]),
-      shareRow('地點', shareField(record.place, '請見活動頁', false, type), 2));
-    const excerpt = boardExcerpt(record.desc);
+      shareRow('時間', time.text || '時間待確認', 2)]),
+      shareRow('地點', place.text || '請見活動頁', 2));
+    const hiddenDetails = !date && !time.text && !place.text && (time.redacted || place.redacted);
+    const excerpt = boardExcerpt(record.desc,heading) || (hiddenDetails ? '點開看內容' : '');
     if (excerpt) { details.push(shareLine(excerpt,4)); previewSubject = title + '｜' + excerpt.replace(/\n/g,' '); }
     previewAction = '看活動';
     if (date) previewEnd = '（' + date.replace(/（.）$/, '') + '）';
   } else if (type === 'notice') {
-    title = shareField(record.title, '給同事的提醒', false, type);
-    const excerpt = shareField(record.body, '', true, type);
+    const heading = boardCardField(record.title,'給同事的提醒');
+    title = heading.text;
+    const excerpt = boardExcerpt(record.body,heading);
     if (excerpt) details.push(shareLine(excerpt, 4));
     if (record.pin) tag = '重要公告';
     previewAction = tag;
